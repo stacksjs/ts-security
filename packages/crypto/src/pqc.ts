@@ -12,6 +12,7 @@
  */
 
 import { decryptWithKey, encryptWithKey, hkdf } from './encrypt'
+import { unwrapKey, wipeBytes, wrapKey } from './vault'
 
 export type MlKemVariant = 'ML-KEM-768' | 'ML-KEM-1024'
 export type MlDsaVariant = 'ML-DSA-44' | 'ML-DSA-65' | 'ML-DSA-87'
@@ -60,6 +61,29 @@ export interface HybridEncryptedEnvelope {
   algorithm: 'X25519MLKEM768-AES-256-GCM' | 'X25519MLKEM1024-AES-256-GCM'
   ephemeralPublicKey: string
   kemCiphertext: string
+  ciphertext: string
+}
+
+export interface HybridRecipient {
+  /** Unique identifier for this recipient (e.g. key ID, email, or service name). */
+  id: string
+  /** Recipient's hybrid post-quantum public key (`X25519MLKEM768` or `X25519MLKEM1024`). */
+  publicKey: HybridKemPublicKey
+}
+
+export interface HybridRecipientEntry {
+  id: string
+  algorithm: 'X25519MLKEM768' | 'X25519MLKEM1024'
+  ephemeralPublicKey: string
+  kemCiphertext: string
+  wrappedDek: string
+}
+
+export interface HybridMultiRecipientEnvelope {
+  version: 1
+  cipher: 'AES-256-GCM'
+  keyWrap: 'AES-256-KW'
+  recipients: HybridRecipientEntry[]
   ciphertext: string
 }
 
@@ -421,7 +445,140 @@ export async function hybridDecrypt(
     ? concatBytes(envelopeHeader, toBytes(options.additionalData))
     : envelopeHeader
 
-  return await decryptWithKey(envelope.ciphertext, sharedSecret, { additionalData: aad })
+  try {
+    return await decryptWithKey(envelope.ciphertext, sharedSecret, { additionalData: aad })
+  }
+  finally {
+    wipeBytes(sharedSecret)
+  }
+}
+
+function buildMultiRecipientAad(
+  recipients: Array<{ id: string, algorithm: string }>,
+  additionalData?: string | Uint8Array,
+): Uint8Array {
+  const manifest = [...recipients]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map(r => `${r.id}:${r.algorithm}`)
+    .join(',')
+  const header = new TextEncoder().encode(`v1|AES-256-GCM|AES-256-KW|${manifest}|`)
+  return additionalData !== undefined ? concatBytes(header, toBytes(additionalData)) : header
+}
+
+/**
+ * Encrypt a payload once with a fresh 256-bit Data Encryption Key (AES-256-GCM)
+ * and encapsulate that DEK for multiple post-quantum hybrid recipients
+ * (`X25519MLKEM768` or `X25519MLKEM1024`) using RFC 3394 `AES-256-KW`.
+ *
+ * Ideal for group messaging, backup escrow, or key-rotation overlap where
+ * multiple recipients (or primary + recovery keys) need to decrypt the same
+ * quantum-resistant envelope without duplicating the ciphertext.
+ */
+export async function hybridEncryptMulti(
+  plaintext: string | Uint8Array,
+  recipients: HybridRecipient[],
+  options?: { additionalData?: string | Uint8Array },
+): Promise<HybridMultiRecipientEnvelope> {
+  if (recipients.length === 0) {
+    throw new Error('At least one recipient is required')
+  }
+
+  const seenIds = new Set<string>()
+  for (const r of recipients) {
+    if (!r.id || r.id.includes(':') || r.id.includes(',') || r.id.includes('|')) {
+      throw new Error(`Invalid recipient id: "${r.id}" (must be non-empty and not contain ":", ",", or "|")`)
+    }
+    if (seenIds.has(r.id)) {
+      throw new Error(`Duplicate recipient id: "${r.id}"`)
+    }
+    seenIds.add(r.id)
+  }
+
+  const dek = crypto.getRandomValues(new Uint8Array(32))
+  try {
+    const recipientEntries: HybridRecipientEntry[] = []
+
+    for (const recipient of recipients) {
+      const { ciphertext: kemCt, sharedSecret } = await hybridKemEncapsulate(recipient.publicKey)
+      try {
+        const wrappedDek = await wrapKey(dek, sharedSecret)
+        recipientEntries.push({
+          id: recipient.id,
+          algorithm: recipient.publicKey.algorithm,
+          ephemeralPublicKey: Buffer.from(kemCt.ephemeralPublicKey).toString('base64'),
+          kemCiphertext: Buffer.from(kemCt.kemCiphertext).toString('base64'),
+          wrappedDek: Buffer.from(wrappedDek).toString('base64'),
+        })
+      }
+      finally {
+        wipeBytes(sharedSecret)
+      }
+    }
+
+    const aad = buildMultiRecipientAad(recipientEntries, options?.additionalData)
+    const { encrypted } = await encryptWithKey(plaintext, dek, { additionalData: aad })
+
+    return {
+      version: 1,
+      cipher: 'AES-256-GCM',
+      keyWrap: 'AES-256-KW',
+      recipients: recipientEntries,
+      ciphertext: encrypted,
+    }
+  }
+  finally {
+    wipeBytes(dek)
+  }
+}
+
+/**
+ * Decrypt a multi-recipient post-quantum hybrid envelope for a specific recipient.
+ * Verifies the recipient's KEM encapsulation, AES-256-KW key unwrap integrity,
+ * recipient-manifest AAD binding, and AES-256-GCM ciphertext authentication.
+ */
+export async function hybridDecryptMulti(
+  envelope: HybridMultiRecipientEnvelope,
+  recipientId: string,
+  recipientPrivateKey: HybridKemPrivateKey,
+  options?: { additionalData?: string | Uint8Array },
+): Promise<Uint8Array> {
+  if (envelope.version !== 1) {
+    throw new Error(`Unsupported multi-recipient hybrid envelope version: ${String(envelope.version)}`)
+  }
+  if (envelope.cipher !== 'AES-256-GCM' || envelope.keyWrap !== 'AES-256-KW') {
+    throw new Error(`Unsupported envelope cipher/keyWrap: ${envelope.cipher}/${envelope.keyWrap}`)
+  }
+
+  const entry = envelope.recipients.find(r => r.id === recipientId)
+  if (!entry) {
+    throw new Error(`Recipient "${recipientId}" not found in envelope`)
+  }
+  if (entry.algorithm !== recipientPrivateKey.algorithm) {
+    throw new Error(`Recipient algorithm mismatch: expected ${recipientPrivateKey.algorithm}, got ${entry.algorithm}`)
+  }
+
+  const kek = await hybridKemDecapsulate(recipientPrivateKey, {
+    algorithm: recipientPrivateKey.algorithm,
+    ephemeralPublicKey: new Uint8Array(Buffer.from(entry.ephemeralPublicKey, 'base64')),
+    kemCiphertext: new Uint8Array(Buffer.from(entry.kemCiphertext, 'base64')),
+  })
+
+  let dek: Uint8Array | undefined
+  try {
+    const wrappedDek = new Uint8Array(Buffer.from(entry.wrappedDek, 'base64'))
+    dek = await unwrapKey(wrappedDek, kek)
+  }
+  finally {
+    wipeBytes(kek)
+  }
+
+  try {
+    const aad = buildMultiRecipientAad(envelope.recipients, options?.additionalData)
+    return await decryptWithKey(envelope.ciphertext, dek, { additionalData: aad })
+  }
+  finally {
+    wipeBytes(dek)
+  }
 }
 
 // ---------------------------------------------------------------------------

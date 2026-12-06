@@ -10,7 +10,9 @@ import {
   generateMlKemKeyPair,
   generateP384KeyPair,
   hybridDecrypt,
+  hybridDecryptMulti,
   hybridEncrypt,
+  hybridEncryptMulti,
   hybridKemDecapsulate,
   hybridKemEncapsulate,
   hybridSign,
@@ -192,5 +194,76 @@ describe('assessQuantumReadiness', () => {
     expect(report.score).toBeLessThan(40)
     expect(report.status).toBe('vulnerable-hndl')
     expect(report.findings.some(f => f.severity === 'critical')).toBe(true)
+  })
+})
+
+describe('Multi-Recipient Post-Quantum Hybrid Encryption', () => {
+  it('encrypts once and allows multiple X25519MLKEM768 and X25519MLKEM1024 recipients to decrypt', async () => {
+    const alice = await generateHybridKemKeyPair('ML-KEM-768')
+    const bob = await generateHybridKemKeyPair('ML-KEM-1024')
+    const carol = await generateHybridKemKeyPair('ML-KEM-768')
+
+    const envelope = await hybridEncryptMulti(
+      'top-secret multi-recipient payload',
+      [
+        { id: 'alice-primary', publicKey: alice.publicKey },
+        { id: 'bob-recovery', publicKey: bob.publicKey },
+      ],
+      { additionalData: 'vault:team-alpha' },
+    )
+
+    expect(envelope.version).toBe(1)
+    expect(envelope.cipher).toBe('AES-256-GCM')
+    expect(envelope.keyWrap).toBe('AES-256-KW')
+    expect(envelope.recipients).toHaveLength(2)
+
+    const alicePlain = await hybridDecryptMulti(envelope, 'alice-primary', alice.privateKey, {
+      additionalData: 'vault:team-alpha',
+    })
+    const bobPlain = await hybridDecryptMulti(envelope, 'bob-recovery', bob.privateKey, {
+      additionalData: 'vault:team-alpha',
+    })
+    expect(new TextDecoder().decode(alicePlain)).toBe('top-secret multi-recipient payload')
+    expect(new TextDecoder().decode(bobPlain)).toBe('top-secret multi-recipient payload')
+
+    // Unauthorized recipient or wrong key must fail
+    await expect(
+      hybridDecryptMulti(envelope, 'alice-primary', carol.privateKey, { additionalData: 'vault:team-alpha' }),
+    ).rejects.toThrow()
+    await expect(
+      hybridDecryptMulti(envelope, 'carol', carol.privateKey, { additionalData: 'vault:team-alpha' }),
+    ).rejects.toThrow()
+  })
+
+  it('rejects tampered recipient manifest, wrong AAD, and duplicate recipient IDs', async () => {
+    const alice = await generateHybridKemKeyPair('ML-KEM-768')
+    const bob = await generateHybridKemKeyPair('ML-KEM-768')
+
+    await expect(
+      hybridEncryptMulti('dup', [
+        { id: 'same', publicKey: alice.publicKey },
+        { id: 'same', publicKey: bob.publicKey },
+      ]),
+    ).rejects.toThrow()
+
+    const envelope = await hybridEncryptMulti(
+      'manifest-bound',
+      [
+        { id: 'alice', publicKey: alice.publicKey },
+        { id: 'bob', publicKey: bob.publicKey },
+      ],
+      { additionalData: 'ctx-1' },
+    )
+
+    // Wrong AAD fails
+    await expect(
+      hybridDecryptMulti(envelope, 'alice', alice.privateKey, { additionalData: 'ctx-2' }),
+    ).rejects.toThrow()
+
+    // Stripping Bob from the envelope breaks manifest AAD authentication
+    const stripped = { ...envelope, recipients: [envelope.recipients[0]] }
+    await expect(
+      hybridDecryptMulti(stripped, 'alice', alice.privateKey, { additionalData: 'ctx-1' }),
+    ).rejects.toThrow()
   })
 })
