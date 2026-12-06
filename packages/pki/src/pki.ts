@@ -2,6 +2,7 @@ import { asn1 } from 'ts-asn1'
 import { decode, encode, pem } from 'ts-pem'
 import { rsa } from 'ts-rsa'
 import { createBuffer } from 'ts-security-utils'
+import { inspectCertificate, inspectPublicKeyPem } from './inspect'
 
 interface CustomError extends Error {
   headerType?: string
@@ -81,12 +82,16 @@ export interface PKI {
   privateKeyFromPem: typeof privateKeyFromPem
   privateKeyToPem: typeof privateKeyToPem
   privateKeyInfoToPem: typeof privateKeyInfoToPem
+  inspectPublicKeyPem: typeof inspectPublicKeyPem
+  inspectCertificate: typeof inspectCertificate
 }
 
 export const pki: PKI = {
   privateKeyFromPem,
   privateKeyToPem,
   privateKeyInfoToPem,
+  inspectPublicKeyPem,
+  inspectCertificate,
 }
 
 export default pki
