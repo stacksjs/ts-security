@@ -39,7 +39,7 @@ const algorithms: Record<string, AlgorithmFactory> = {}
  *
  * @return the cipher.
  */
-export function createCipher(algorithm: string | Algorithm, key: string | Buffer): BlockCipher {
+export function createCipher(algorithm: string | Algorithm, key: string | Uint8Array | Buffer): BlockCipher {
   let api: Algorithm | null = typeof algorithm === 'string' ? null : algorithm
 
   if (typeof algorithm === 'string') {
@@ -71,7 +71,7 @@ export function createCipher(algorithm: string | Algorithm, key: string | Buffer
  *
  * @return the cipher.
  */
-export function createDecipher(algorithm: string | Algorithm, key: string | Buffer): BlockCipher {
+export function createDecipher(algorithm: string | Algorithm, key: string | Uint8Array | Buffer): BlockCipher {
   let api: Algorithm | null = typeof algorithm === 'string' ? null : algorithm
 
   if (typeof algorithm === 'string') {
@@ -124,17 +124,17 @@ export interface CipherOptions {
   algorithm: Algorithm
   key: any
   decrypt: boolean
-  iv?: string | number[] | ByteStringBuffer | null
-  additionalData?: string
+  iv?: string | number[] | Uint8Array | ByteStringBuffer | null
+  additionalData?: string | Uint8Array | ByteStringBuffer
   tagLength?: number
-  tag?: string
+  tag?: string | Uint8Array | ByteStringBuffer
   output?: any
   overflow?: number
 }
 
 export class BlockCipher {
   private algorithm: Algorithm
-  private mode: AlgorithmMode
+  public mode: AlgorithmMode
   private blockSize: number
   private _finish: boolean
   private _input: ByteStringBuffer | null
@@ -209,7 +209,12 @@ export class BlockCipher {
 
     if (input) {
       // input given, so empty it into the input buffer
-      this._input.putBuffer(input)
+      if (typeof input === 'string' || input instanceof Uint8Array) {
+        this._input.putBuffer(createBuffer(input))
+      }
+      else {
+        this._input.putBuffer(input)
+      }
     }
 
     // do cipher operation until it needs more input and not finished

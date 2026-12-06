@@ -19,16 +19,16 @@ import type { Algorithm, BlockCipher } from './cipher'
 import type { CipherMode } from './cipher-modes'
 import type { ByteStringBuffer } from 'ts-security-utils'
 import { createBuffer } from 'ts-security-utils'
-import { createCipher, registerAlgorithm as registerCipherAlgorithm } from './cipher'
+import { createCipher, createDecipher, registerAlgorithm as registerCipherAlgorithm } from './cipher'
 import { modes } from './cipher-modes'
 
 // AES implementation types
 type SubstitutionBox = number[]
-type MixTable = number[][][]
+type MixTable = number[][]
 type XTimeTable = number[]
 
 interface AlgorithmOptions {
-  key?: string | number[] | ByteStringBuffer
+  key?: string | number[] | Uint8Array | ByteStringBuffer
   decrypt?: boolean
 }
 
@@ -96,7 +96,11 @@ export class AESAlgorithm implements Algorithm {
       it must be 16, 24, or 32 bytes in length. If it is in 32-bit
       integers, it must be 4, 6, or 8 integers long. */
 
-    if (typeof key === 'string' && key.length && (key.length === 16 || key.length === 24 || key.length === 32)) {
+    if (key instanceof Uint8Array) {
+      tmp = createBuffer(key)
+      key = tmp
+    }
+    else if (typeof key === 'string' && key.length && (key.length === 16 || key.length === 24 || key.length === 32)) {
       // convert key string into byte buffer
       tmp = createBuffer(key)
       key = tmp
@@ -364,12 +368,8 @@ function initialize() {
   // compute all other tables
   sbox = Array.from({ length: 256 })
   isbox = Array.from({ length: 256 })
-  mix = Array.from({ length: 4 })
-  imix = Array.from({ length: 4 })
-  for (let i = 0; i < 4; ++i) {
-    mix[i] = Array.from({ length: 256 }).fill([]).map(() => Array.from({ length: 4 }))
-    imix[i] = Array.from({ length: 256 }).fill([]).map(() => Array.from({ length: 4 }))
-  }
+  mix = Array.from({ length: 4 }, () => Array.from({ length: 256 }))
+  imix = Array.from({ length: 4 }, () => Array.from({ length: 256 }))
 
   let e = 0
   let ei = 0
@@ -389,42 +389,21 @@ function initialize() {
     sbox[e] = sx
     isbox[sx] = e
 
-    // calculate mix table values
+    // calculate mix table values (32-bit T-table words)
     sx2 = xtime[sx]
     e2 = xtime[e]
     e4 = xtime[e2]
     e8 = xtime[e4]
 
-    // Calculate mix and inverse mix values using numeric operations
-    const sx2Byte = Number(sx2 & 0xFF)
-    const sxByte = Number(sx & 0xFF)
-    const sx2sxByte = Number(sx ^ sx2 & 0xFF)
+    me = (sx2 << 24) ^ (sx << 16) ^ (sx << 8) ^ (sx ^ sx2)
+    ime = ((e2 ^ e4 ^ e8) << 24) ^ ((e ^ e8) << 16) ^ ((e ^ e4 ^ e8) << 8) ^ (e ^ e2 ^ e8)
 
-    const e2e4e8Byte = Number(e2 ^ e4 ^ e8 & 0xFF)
-    const ee8Byte = Number(e ^ e8 & 0xFF)
-    const ee4e8Byte = Number(e ^ e4 ^ e8 & 0xFF)
-    const ee2e8Byte = Number(e ^ e2 ^ e8 & 0xFF)
-
-    me = sx2Byte * 0x1000000 + sxByte * 0x10000 + sxByte * 0x100 + sx2sxByte
-    ime = e2e4e8Byte * 0x1000000 + ee8Byte * 0x10000 + ee4e8Byte * 0x100 + ee2e8Byte
-
-    // produce each of the mix tables by rotating the 2,1,1,3 value
+    // produce each of the 4 mix tables by rotating right 8 bits
     for (let n = 0; n < 4; ++n) {
-      mix[n][e] = [
-        Number((me / 0x1000000) & 0xFF),
-        Number((me / 0x10000) & 0xFF),
-        Number((me / 0x100) & 0xFF),
-        Number(me & 0xFF),
-      ]
-      imix[n][sx] = [
-        Number((ime / 0x1000000) & 0xFF),
-        Number((ime / 0x10000) & 0xFF),
-        Number((ime / 0x100) & 0xFF),
-        Number(ime & 0xFF),
-      ]
-      // cycle the right most byte to the left most position using numeric operations
-      me = Number((me % 0x1000000) * 0x100 + Math.floor(me / 0x1000000))
-      ime = Number((ime % 0x1000000) * 0x100 + Math.floor(ime / 0x1000000))
+      mix[n][e] = me
+      imix[n][sx] = ime
+      me = (me << 24) | (me >>> 8)
+      ime = (ime << 24) | (ime >>> 8)
     }
 
     // get next element and inverse
@@ -594,10 +573,10 @@ export function _expandKey(key: number[], decrypt: boolean): number[] {
           // Then apply the inverse mix operation using the mix tables
           // The Number() conversions ensure proper numeric operations
           // The bitwise OR (|) combines the bytes back into a word
-          wnew[i + (3 & -n)] = Number(m0[sboxed[0]])
-            | Number(m1[sboxed[1]])
-            | Number(m2[sboxed[2]])
-            | Number(m3[sboxed[3]])
+          wnew[i + (3 & -n)] = m0[sboxed[0]]
+            ^ m1[sboxed[1]]
+            ^ m2[sboxed[2]]
+            ^ m3[sboxed[3]]
         }
       }
     }
@@ -789,25 +768,25 @@ export function _updateBlock(w: number[], input: number[], output: number[], dec
      */
 
     // Transform state using the mix tables and key schedule
-    a2 = Number(m0[a >>> 24]) // Transform byte 3 using table 0
-      | Number(m1[b >>> 16 & 255]) // Transform byte 2 using table 1
-      | Number(m2[c >>> 8 & 255]) // Transform byte 1 using table 2
-      | Number(m3[d & 255]) ^ w[++i] // Transform byte 0 using table 3
+    a2 = m0[a >>> 24]
+      ^ m1[b >>> 16 & 255]
+      ^ m2[c >>> 8 & 255]
+      ^ m3[d & 255] ^ w[++i]
 
-    b2 = Number(m0[b >>> 24])
-      | Number(m1[c >>> 16 & 255])
-      | Number(m2[d >>> 8 & 255])
-      | Number(m3[a & 255]) ^ w[++i]
+    b2 = m0[b >>> 24]
+      ^ m1[c >>> 16 & 255]
+      ^ m2[d >>> 8 & 255]
+      ^ m3[a & 255] ^ w[++i]
 
-    c2 = Number(m0[c >>> 24])
-      | Number(m1[d >>> 16 & 255])
-      | Number(m2[a >>> 8 & 255])
-      | Number(m3[b & 255]) ^ w[++i]
+    c2 = m0[c >>> 24]
+      ^ m1[d >>> 16 & 255]
+      ^ m2[a >>> 8 & 255]
+      ^ m3[b & 255] ^ w[++i]
 
-    d = Number(m0[d >>> 24])
-      | Number(m1[a >>> 16 & 255])
-      | Number(m2[b >>> 8 & 255])
-      | Number(m3[c & 255]) ^ w[++i]
+    d = m0[d >>> 24]
+      ^ m1[a >>> 16 & 255]
+      ^ m2[b >>> 8 & 255]
+      ^ m3[c & 255] ^ w[++i]
 
     // Update state variables for next round
     a = a2
@@ -852,12 +831,12 @@ export function _updateBlock(w: number[], input: number[], output: number[], dec
     ^ (sub[c & 255]) ^ w[++i]
 }
 
-function createEncryptionCipher(key: string, bits: string | Buffer): BlockCipher {
+function createEncryptionCipher(key: string, bits: string | Uint8Array | Buffer): BlockCipher {
   return createCipher(key, bits)
 }
 
-function createDecryptionCipher(key: string, bits: string | Buffer): BlockCipher {
-  return createCipher(key, bits)
+function createDecryptionCipher(key: string, bits: string | Uint8Array | Buffer): BlockCipher {
+  return createDecipher(key, bits)
 }
 
 export interface AES {

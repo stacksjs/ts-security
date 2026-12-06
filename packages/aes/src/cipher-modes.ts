@@ -6,7 +6,63 @@
  */
 
 import type { ByteStringBuffer } from 'ts-security-utils'
-import { createBuffer } from 'ts-security-utils'
+import { createBuffer, timingSafeEqual } from 'ts-security-utils'
+
+const VALID_GCM_TAG_LENGTHS = new Set([32, 64, 96, 104, 112, 120, 128])
+
+/**
+ * Constant-time PKCS#7 padding validation and removal.
+ * Checks that pad length is in [1, blockSize] and every padding byte matches.
+ */
+function unpadPkcs7(output: ByteStringBuffer, blockSize: number, overflow?: number): boolean {
+  if (overflow) {
+    return false
+  }
+
+  const len = output.length()
+  if (len === 0 || len % blockSize !== 0) {
+    return false
+  }
+
+  const count = output.at(len - 1)
+  let bad = 0
+  // count must be in [1, blockSize] and <= len
+  if (count < 1 || count > blockSize || count > len) {
+    bad = 1
+  }
+
+  // Constant-time scan across the last block
+  const checkLen = Math.min(blockSize, len)
+  for (let i = 1; i <= checkLen; ++i) {
+    const byte = output.at(len - i)
+    const inPad = i <= count ? 1 : 0
+    bad |= inPad & ((byte ^ count) !== 0 ? 1 : 0)
+  }
+
+  if (bad !== 0) {
+    return false
+  }
+
+  output.truncate(count)
+  return true
+}
+
+function toByteBuffer(input: string | number[] | Uint8Array | ByteStringBuffer | null | undefined): ByteStringBuffer {
+  if (!input) {
+    return createBuffer()
+  }
+  if (typeof input === 'string' || input instanceof Uint8Array) {
+    return createBuffer(input)
+  }
+  if (Array.isArray(input)) {
+    const buf = createBuffer()
+    for (const byte of input) {
+      buf.putByte(byte)
+    }
+    return buf
+  }
+  return input.copy()
+}
 
 export interface CipherMode {
   name: string
@@ -42,10 +98,10 @@ export interface CipherMode {
 export interface CipherModeOptions {
   cipher?: any
   blockSize?: number
-  iv?: string | number[] | ByteStringBuffer | null
-  additionalData?: string | ByteStringBuffer
+  iv?: string | number[] | Uint8Array | ByteStringBuffer | null
+  additionalData?: string | Uint8Array | ByteStringBuffer
   tagLength?: number
-  tag?: string
+  tag?: string | Uint8Array | ByteStringBuffer
   output?: ByteStringBuffer
   decrypt?: boolean
   overflow?: number
@@ -144,21 +200,7 @@ export class ECB extends BaseCipherMode {
   }
 
   unpad(output: ByteStringBuffer, options: Partial<CipherModeOptions>): boolean {
-    // check for error: input data not a multiple of blockSize
-    if (options.overflow) {
-      return false
-    }
-
-    // ensure padding byte count is valid
-    const len = output.length()
-    const count = output.at(len - 1)
-    if (count > (this.blockSize << 2)) {
-      return false
-    }
-
-    // trim off padding bytes
-    output.truncate(count)
-    return true
+    return unpadPkcs7(output, this.blockSize, options.overflow)
   }
 }
 
@@ -253,21 +295,7 @@ export class CBC extends BaseCipherMode {
   }
 
   unpad(output: ByteStringBuffer, options: Partial<CipherModeOptions>): boolean {
-    // check for error: input data not a multiple of blockSize
-    if (options.overflow) {
-      return false
-    }
-
-    // ensure padding byte count is valid
-    const len = output.length()
-    const count = output.at(len - 1)
-    if (count > (this.blockSize << 2)) {
-      return false
-    }
-
-    // trim off padding bytes
-    output.truncate(count)
-    return true
+    return unpadPkcs7(output, this.blockSize, options.overflow)
   }
 }
 
@@ -301,7 +329,7 @@ export class CFB extends BaseCipherMode {
   encrypt(input: ByteStringBuffer, output: ByteStringBuffer, finish: boolean): boolean {
     // not enough input to encrypt
     const inputLength = input.length()
-    if (inputLength === 0) {
+    if (inputLength <= 0 || (inputLength < this.blockSize && !finish)) {
       return true
     }
 
@@ -319,55 +347,18 @@ export class CFB extends BaseCipherMode {
       return false
     }
 
-    // handle partial block
-    let partialBytes = (this.blockSize - inputLength) % this.blockSize
-    if (partialBytes > 0) {
-      partialBytes = this.blockSize - partialBytes
-    }
-
-    // Save current input values
+    // handle final partial block
+    const blockBytes = input.getBytes(inputLength)
+    const padded = createBuffer(blockBytes)
+    padded.fillWithByte(0, this.blockSize - blockBytes.length)
+    const partialOut = createBuffer()
     for (let i = 0; i < this._ints; ++i) {
-      this._lastBlock[i] = input.getInt32()
+      partialOut.putInt32(padded.getInt32() ^ this._outBlock[i])
     }
-
-    // XOR input with output, write input as partial output
-    this._partialOutput.clear()
-    for (let i = 0; i < this._ints; ++i) {
-      this._partialBlock[i] = this._lastBlock[i] ^ this._outBlock[i]
-      this._partialOutput.putInt32(this._partialBlock[i])
-    }
-
-    if (partialBytes > 0) {
-      // block still incomplete, restore input values
-      for (let i = 0; i < this._ints; ++i) {
-        this._inBlock[i] = this._lastBlock[i]
-      }
-    }
-    else {
-      // block complete, update input block
-      for (let i = 0; i < this._ints; ++i)
-        this._inBlock[i] = this._partialBlock[i]
-    }
-
-    // skip any previous partial bytes
-    if (this._partialBytes > 0)
-      this._partialOutput.getBytes(this._partialBytes)
-
-    if (partialBytes > 0 && !finish) {
-      output.putBytes(this._partialOutput.getBytes(
-        partialBytes - this._partialBytes,
-      ))
-      this._partialBytes = partialBytes
-
-      return false
-    }
-
-    output.putBytes(this._partialOutput.getBytes(
-      inputLength - this._partialBytes,
-    ))
+    output.putBytes(partialOut.getBytes(blockBytes.length))
     this._partialBytes = 0
 
-    return false
+    return true
   }
 
   decrypt: (input: ByteStringBuffer, output: ByteStringBuffer, finish: boolean) => boolean = this.encrypt
@@ -399,7 +390,7 @@ export class OFB extends BaseCipherMode {
   encrypt(input: ByteStringBuffer, output: ByteStringBuffer, finish: boolean): boolean {
     // not enough input to encrypt
     const inputLength = input.length()
-    if (inputLength === 0)
+    if (inputLength <= 0 || (inputLength < this.blockSize && !finish))
       return true
 
     // encrypt block (OFB always uses encryption mode)
@@ -416,48 +407,19 @@ export class OFB extends BaseCipherMode {
       return false
     }
 
-    // handle partial block
-    let partialBytes = (this.blockSize - inputLength) % this.blockSize
-    if (partialBytes > 0)
-      partialBytes = this.blockSize - partialBytes
-
-    // Save current input values
-    for (let i = 0; i < this._ints; ++i)
-      this._lastBlock[i] = input.getInt32()
-
-    // XOR input with output
-    this._partialOutput.clear()
-    for (let i = 0; i < this._ints; ++i)
-      this._partialOutput.putInt32(this._lastBlock[i] ^ this._outBlock[i])
-
-    if (partialBytes > 0) {
-      // block still incomplete, no need to update input block
+    // handle final partial block
+    const blockBytes = input.getBytes(inputLength)
+    const padded = createBuffer(blockBytes)
+    padded.fillWithByte(0, this.blockSize - blockBytes.length)
+    const partialOut = createBuffer()
+    for (let i = 0; i < this._ints; ++i) {
+      partialOut.putInt32(padded.getInt32() ^ this._outBlock[i])
+      this._inBlock[i] = this._outBlock[i]
     }
-    else {
-      // block complete, update input block
-      for (let i = 0; i < this._ints; ++i)
-        this._inBlock[i] = this._outBlock[i]
-    }
-
-    // skip any previous partial bytes
-    if (this._partialBytes > 0)
-      this._partialOutput.getBytes(this._partialBytes)
-
-    if (partialBytes > 0 && !finish) {
-      output.putBytes(this._partialOutput.getBytes(
-        partialBytes - this._partialBytes,
-      ))
-      this._partialBytes = partialBytes
-
-      return false
-    }
-
-    output.putBytes(this._partialOutput.getBytes(
-      inputLength - this._partialBytes,
-    ))
+    output.putBytes(partialOut.getBytes(blockBytes.length))
     this._partialBytes = 0
 
-    return false
+    return true
   }
 
   // OFB mode decryption is identical to encryption
@@ -490,7 +452,7 @@ export class CTR extends BaseCipherMode {
   encrypt(input: ByteStringBuffer, output: ByteStringBuffer, finish: boolean): boolean {
     // not enough input to encrypt
     const inputLength = input.length()
-    if (inputLength === 0)
+    if (inputLength <= 0 || (inputLength < this.blockSize && !finish))
       return true
 
     // encrypt block (CTR always uses encryption mode)
@@ -501,45 +463,25 @@ export class CTR extends BaseCipherMode {
       // XOR input with output
       for (let i = 0; i < this._ints; ++i)
         output.putInt32(input.getInt32() ^ this._outBlock[i])
-    }
-    else {
-      // handle partial block
-      let partialBytes = (this.blockSize - inputLength) % this.blockSize
-      if (partialBytes > 0)
-        partialBytes = this.blockSize - partialBytes
 
-      // Save current input values
-      for (let i = 0; i < this._ints; ++i)
-        this._lastBlock[i] = input.getInt32()
-
-      // XOR input with output
-      this._partialOutput.clear()
-      for (let i = 0; i < this._ints; ++i)
-        this._partialOutput.putInt32(this._lastBlock[i] ^ this._outBlock[i])
-
-      // skip any previous partial bytes
-      if (this._partialBytes > 0)
-        this._partialOutput.getBytes(this._partialBytes)
-
-      if (partialBytes > 0 && !finish) {
-        output.putBytes(this._partialOutput.getBytes(
-          partialBytes - this._partialBytes,
-        ))
-        this._partialBytes = partialBytes
-
-        return false
-      }
-
-      output.putBytes(this._partialOutput.getBytes(
-        inputLength - this._partialBytes,
-      ))
-      this._partialBytes = 0
+      // block complete, increment counter (input block)
+      inc32(this._inBlock)
+      return false
     }
 
-    // block complete, increment counter (input block)
+    // handle final partial block
+    const blockBytes = input.getBytes(inputLength)
+    const padded = createBuffer(blockBytes)
+    padded.fillWithByte(0, this.blockSize - blockBytes.length)
+    const partialOut = createBuffer()
+    for (let i = 0; i < this._ints; ++i)
+      partialOut.putInt32(padded.getInt32() ^ this._outBlock[i])
+
+    output.putBytes(partialOut.getBytes(blockBytes.length))
+    this._partialBytes = 0
     inc32(this._inBlock)
 
-    return false
+    return true
   }
 
   // CTR mode decryption is identical to encryption
@@ -585,31 +527,35 @@ export class GCM extends BaseCipherMode {
   }
 
   start(options: Partial<CipherModeOptions>): void {
-    if (!('iv' in options))
+    if (!('iv' in options) || !options.iv)
       throw new Error('Invalid IV parameter.')
 
-    // ensure IV is a byte buffer
-    const iv = createBuffer(options.iv ? String(options.iv) : '')
+    // ensure IV is a byte buffer (supports string, Uint8Array, number[], ByteStringBuffer)
+    const iv = toByteBuffer(options.iv)
+    if (iv.length() === 0)
+      throw new Error('Invalid IV parameter.')
 
     // no ciphered data processed yet
     this._cipherLength = 0
 
     // default additional data is none
-    let additionalData: ByteStringBuffer
-    if ('additionalData' in options && options.additionalData)
-      additionalData = createBuffer(String(options.additionalData))
-    else
-      additionalData = createBuffer()
+    const additionalData = options.additionalData
+      ? toByteBuffer(options.additionalData)
+      : createBuffer()
 
-    // default tag length is 128 bits
-    if ('tagLength' in options)
-      this._tagLength = options.tagLength || 128
+    // default tag length is 128 bits (validate against NIST SP 800-38D)
+    this._tagLength = 'tagLength' in options && options.tagLength !== undefined
+      ? options.tagLength
+      : 128
+    if (!VALID_GCM_TAG_LENGTHS.has(this._tagLength))
+      throw new Error(`Invalid GCM tag length: ${this._tagLength} bits. Must be one of 32, 64, 96, 104, 112, 120, or 128.`)
 
-    // if tag is given, ensure tag matches tag length
+    // if decrypting, require and validate tag length
     this._tag = undefined
-    if (options.decrypt && options.tag) {
-      // save tag to check later
-      this._tag = createBuffer(options.tag).getBytes()
+    if (options.decrypt) {
+      if (!options.tag)
+        throw new Error('Authentication tag is required for AES-GCM decryption.')
+      this._tag = toByteBuffer(options.tag).getBytes()
       if (this._tag.length !== (this._tagLength / 8))
         throw new Error('Authentication tag does not match tag length.')
     }
@@ -684,14 +630,14 @@ export class GCM extends BaseCipherMode {
   encrypt(input: ByteStringBuffer, output: ByteStringBuffer, finish: boolean): boolean {
     // not enough input to encrypt
     const inputLength = input.length()
-    if (inputLength === 0)
+    if (inputLength <= 0 || (inputLength < this.blockSize && !finish))
       return true
 
     // encrypt block
     this.cipher.encrypt(this._inBlock, this._outBlock)
 
     // handle full block
-    if (this._partialBytes === 0 && inputLength >= this.blockSize) {
+    if (inputLength >= this.blockSize) {
       // XOR input with output
       for (let i = 0; i < this._ints; ++i) {
         this._outBlock[i] ^= input.getInt32()
@@ -699,75 +645,48 @@ export class GCM extends BaseCipherMode {
       }
 
       this._cipherLength += this.blockSize
-    }
-    else {
-      // handle partial block
-      let partialBytes = (this.blockSize - inputLength) % this.blockSize
-      if (partialBytes > 0)
-        partialBytes = this.blockSize - partialBytes
-
-      // XOR input with output
-      this._partialOutput.clear()
-      const inputInts: number[] = []
-      for (let i = 0; i < this._ints; ++i) {
-        inputInts[i] = input.getInt32()
-        this._partialOutput.putInt32(inputInts[i] ^ this._outBlock[i])
-      }
-
-      if (partialBytes <= 0 || finish) {
-        // handle overflow prior to hashing
-        if (finish) {
-          // get block overflow
-          const overflow = inputLength % this.blockSize
-          this._cipherLength += overflow
-          // truncate for hash function
-          this._partialOutput.truncate(this.blockSize - overflow)
-        }
-        else {
-          this._cipherLength += this.blockSize
-        }
-
-        // get output block for hashing
-        const tempBlock = new Array(this._ints)
-        const tempOutput = createBuffer(this._partialOutput.bytes())
-        for (let i = 0; i < this._ints; ++i) {
-          this._outBlock[i] = tempOutput.getInt32()
-          tempBlock[i] = this._outBlock[i]
-        }
-      }
-
-      // skip any previous partial bytes
-      if (this._partialBytes > 0)
-        this._partialOutput.getBytes(this._partialBytes)
-
-      if (partialBytes > 0 && !finish) {
-        output.putBytes(this._partialOutput.getBytes(
-          partialBytes - this._partialBytes,
-        ))
-        this._partialBytes = partialBytes
-
-        return false
-      }
-
-      output.putBytes(this._partialOutput.getBytes(
-        inputLength - this._partialBytes,
-      ))
-      this._partialBytes = 0
+      // update hash block S
+      this._s = this.ghash(this._hashSubkey, this._s, this._outBlock)
+      // increment counter (input block)
+      inc32(this._inBlock)
+      return false
     }
 
-    // update hash block S
-    this._s = this.ghash(this._hashSubkey, this._s, this._outBlock)
+    // handle final partial block (NIST SP 800-38D: zero-pad ciphertext for GHASH)
+    const blockBytes = input.getBytes(inputLength)
+    const padded = createBuffer(blockBytes)
+    padded.fillWithByte(0, this.blockSize - blockBytes.length)
 
-    // increment counter (input block)
+    this._partialOutput.clear()
+    for (let i = 0; i < this._ints; ++i) {
+      this._partialOutput.putInt32(padded.getInt32() ^ this._outBlock[i])
+    }
+
+    const cipherBytes = this._partialOutput.getBytes(blockBytes.length)
+    output.putBytes(cipherBytes)
+
+    // zero-pad final partial ciphertext block to 16 bytes for GHASH
+    const hashBuf = createBuffer(cipherBytes)
+    hashBuf.fillWithByte(0, this.blockSize - cipherBytes.length)
+    const hashBlock = [
+      hashBuf.getInt32(),
+      hashBuf.getInt32(),
+      hashBuf.getInt32(),
+      hashBuf.getInt32(),
+    ]
+
+    this._cipherLength += blockBytes.length
+    this._s = this.ghash(this._hashSubkey, this._s, hashBlock)
     inc32(this._inBlock)
+    this._partialBytes = 0
 
-    return false
+    return true
   }
 
   decrypt(input: ByteStringBuffer, output: ByteStringBuffer, finish: boolean): boolean {
     // not enough input to decrypt
     const inputLength = input.length()
-    if (inputLength < this.blockSize && !(finish && inputLength > 0))
+    if (inputLength <= 0 || (inputLength < this.blockSize && !finish))
       return true
 
     // encrypt block (GCM always uses encryption mode)
@@ -776,24 +695,36 @@ export class GCM extends BaseCipherMode {
     // increment counter (input block)
     inc32(this._inBlock)
 
-    // update hash block S
-    this._hashBlock[0] = input.getInt32()
-    this._hashBlock[1] = input.getInt32()
-    this._hashBlock[2] = input.getInt32()
-    this._hashBlock[3] = input.getInt32()
+    if (inputLength >= this.blockSize) {
+      this._hashBlock[0] = input.getInt32()
+      this._hashBlock[1] = input.getInt32()
+      this._hashBlock[2] = input.getInt32()
+      this._hashBlock[3] = input.getInt32()
+      this._s = this.ghash(this._hashSubkey, this._s, this._hashBlock)
+
+      for (let i = 0; i < this._ints; ++i)
+        output.putInt32(this._outBlock[i] ^ this._hashBlock[i])
+
+      this._cipherLength += this.blockSize
+      return false
+    }
+
+    // handle final partial block without over-reading input
+    const blockBytes = input.getBytes(inputLength)
+    const padded = createBuffer(blockBytes)
+    padded.fillWithByte(0, this.blockSize - blockBytes.length)
+
+    this._hashBlock[0] = padded.getInt32()
+    this._hashBlock[1] = padded.getInt32()
+    this._hashBlock[2] = padded.getInt32()
+    this._hashBlock[3] = padded.getInt32()
     this._s = this.ghash(this._hashSubkey, this._s, this._hashBlock)
 
-    // XOR hash input with output
     for (let i = 0; i < this._ints; ++i)
       output.putInt32(this._outBlock[i] ^ this._hashBlock[i])
 
-    // increment cipher data length
-    if (inputLength < this.blockSize)
-      this._cipherLength += inputLength % this.blockSize
-    else
-      this._cipherLength += this.blockSize
-
-    return false
+    this._cipherLength += blockBytes.length
+    return true
   }
 
   afterFinish(output: ByteStringBuffer, options: Partial<CipherModeOptions>): boolean {
@@ -818,12 +749,18 @@ export class GCM extends BaseCipherMode {
     for (let i = 0; i < this._ints; ++i)
       this.tag.putInt32(this._s[i] ^ tag[i])
 
-    // trim tag to length
-    this.tag.truncate(this.tag.length() % (this._tagLength / 8))
+    // trim tag to configured length (e.g., 16 -> 12 for 96-bit, 16 -> 8 for 64-bit)
+    const tagBytes = this._tagLength / 8
+    if (this.tag.length() > tagBytes)
+      this.tag.truncate(this.tag.length() - tagBytes)
 
-    // check authentication tag
-    if (options.decrypt && this.tag.bytes() !== this._tag)
-      rval = false
+    // constant-time authentication tag verification; clear output on failure
+    if (options.decrypt) {
+      if (!this._tag || !timingSafeEqual(this.tag.bytes(), this._tag)) {
+        output.clear()
+        rval = false
+      }
+    }
 
     return rval
   }
@@ -1034,24 +971,16 @@ export const modes: Record<string, (options?: Partial<CipherModeOptions>) => Cip
 }
 
 /** Utility functions */
-function transformIV(iv: string | number[] | ByteStringBuffer | null, blockSize: number): number[] {
+function transformIV(iv: string | number[] | Uint8Array | ByteStringBuffer | null, blockSize: number): number[] {
   if (!iv)
     throw new Error('IV parameter is required')
 
-  let buffer: ByteStringBuffer
-  if (typeof iv === 'string') {
-    // convert iv string into byte buffer
-    buffer = createBuffer(iv)
-  }
-  else if (Array.isArray(iv)) {
-    // convert iv byte array into byte buffer
-    buffer = createBuffer()
-    for (const byte of iv) {
-      buffer.putByte(byte)
-    }
-  }
-  else {
-    buffer = iv
+  const buffer = toByteBuffer(iv)
+
+  if (buffer.length() < blockSize) {
+    throw new Error(
+      `Invalid IV length; got ${buffer.length()} bytes and expected ${blockSize} bytes.`,
+    )
   }
 
   // convert byte buffer into 32-bit integer array
@@ -1059,12 +988,6 @@ function transformIV(iv: string | number[] | ByteStringBuffer | null, blockSize:
   const blocks = blockSize / 4
   for (let i = 0; i < blocks; ++i)
     ints.push(buffer.getInt32())
-
-  if (buffer.length() < blockSize) {
-    throw new Error(
-      `Invalid IV length; got ${buffer.length()} bytes and expected ${blockSize} bytes.`,
-    )
-  }
 
   return ints
 }
