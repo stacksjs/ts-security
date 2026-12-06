@@ -136,13 +136,49 @@ const ok = await p384Verify('interim P-384 payload', sig, kp.publicKey)
 - **Hashing & HMAC**: Prefer `sha384`, `sha512`, `sha3_384`, or `sha3_512`, and verify MACs with `verifyHmac()` (constant-time).
 - **Passwords**: Use `hashPassword()` (now defaults to **Argon2id**, 64 MiB memory cost, no 72-byte bcrypt truncation).
 
-### 4. Automate Quantum-Readiness Auditing in CI
-
-Use `assessQuantumReadiness()` to gate your deployment configuration in tests or CI pipelines:
+### 4. Replace RS256/ES256 JWTs with Algorithm-Pinned Post-Quantum Signed Tokens
 
 ```typescript
-import { assessQuantumReadiness, PQC_RECOMMENDATIONS } from 'ts-security'
+import {
+  generateMlDsaKeyPair,
+  signToken,
+  verifyToken,
+} from 'ts-security'
 
+const kp = await generateMlDsaKeyPair('ML-DSA-65') // or 'ML-DSA-87' / generateHybridSignKeyPair()
+const token = await signToken({ role: 'admin' }, kp.privateKey, {
+  algorithm: 'ML-DSA-65',
+  kid: 'auth-2026-01',
+  issuer: 'https://auth.example.com',
+  audience: 'api.example.com',
+  expiresIn: 900,
+})
+
+// Strict algorithm pinning blocks alg: "none" and downgrade attacks
+const verified = await verifyToken(token, kp.publicKey, {
+  algorithms: ['ML-DSA-65'],
+  issuer: 'https://auth.example.com',
+  audience: 'api.example.com',
+})
+```
+
+### 5. Audit Existing PEM Certificates & Public Keys Automatically
+
+Use `inspectCertificate()` and `inspectPublicKeyPem()` to scan your live X.509 certificates and SPKI keys for RSA-2048, P-256, NSA-interim P-384, or native ML-DSA/ML-KEM readiness, plus `assessQuantumReadiness()` to gate your deployment config in CI:
+
+```typescript
+import {
+  assessQuantumReadiness,
+  inspectCertificate,
+  PQC_RECOMMENDATIONS,
+} from 'ts-security'
+
+// Inspect an actual PEM X.509 certificate
+const certAudit = await inspectCertificate(certPem)
+console.log(certAudit.publicKey.keyType, certAudit.quantumRisk, certAudit.daysRemaining)
+// e.g. 'P-384' 'nsa-interim-p384' 88
+
+// Score full TLS + crypto stack in CI
 const report = assessQuantumReadiness({
   tlsKeyExchange: PQC_RECOMMENDATIONS.tlsKeyExchange, // 'X25519MLKEM768'
   certificateKeyType: PQC_RECOMMENDATIONS.interimTlsCertificateCurve, // 'P-384'
@@ -153,6 +189,11 @@ const report = assessQuantumReadiness({
 console.log(report.score, report.status)
 // 96 'post-quantum-ready-interim'
 ```
+
+### 6. Use Crypto-Agile Envelopes & Key Wrapping for Data at Rest
+
+- Prefer `encryptEnvelope()` / `decryptEnvelope()` (self-describing v2 `AES-256-GCM` envelopes that bind KDF iterations and key IDs into the GCM auth tag) so future iteration or KDF upgrades remain seamlessly decryptable.
+- Use `wrapKey()` / `unwrapKey()` (RFC 3394 `AES-256-KW`) or `wrapKeyGcm()` / `unwrapKeyGcm()` for KMS-style DEK/KEK rotation, and `wipeBytes()` to zero sensitive key buffers after use.
 
 ## Migrating Web & TLS Infrastructure Today (96/100 -> 100/100)
 

@@ -16,15 +16,16 @@
   - `ML-KEM-768` and `ML-KEM-1024` key encapsulation _(FIPS 203)_
   - Hybrid `X25519MLKEM768` / `X25519MLKEM1024` key exchange and authenticated encryption (`hybridEncrypt` / `hybridDecrypt`)
   - `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87` digital signatures _(FIPS 204)_
+  - Algorithm-pinned post-quantum signed tokens (`signToken` / `verifyToken` supporting `ML-DSA`, `ES384`, `EdDSA`, and hybrid dual signatures)
   - NSA interim guidance `ECDSA P-384` + `SHA-384` and hybrid dual signatures (`ECDSA-P384 + ML-DSA`)
-  - SPKI/PKCS#8 PEM key serialization and `assessQuantumReadiness()` auditing
+  - X.509 certificate & SPKI quantum-readiness inspection (`inspectCertificate`, `inspectPublicKeyPem`, `assessQuantumReadiness`)
   - Full NIST PQC OID registry (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `secp384r1`, `X25519`, `AES-GCM`, `SHA-3`)
 
-- 🔒 **Cryptographic Primitives**
-  - Authenticated AES-256-GCM encryption with AAD, HKDF-SHA-384, and OWASP PBKDF2 defaults (600,000 iterations)
+- 🔒 **Cryptographic Primitives & Key Management**
+  - Authenticated `AES-256-GCM` encryption with AAD, versioned crypto-agile envelopes (`encryptEnvelope` / `decryptEnvelope`), `HKDF-SHA-384`, and OWASP PBKDF2 defaults (600,000 iterations)
+  - RFC 3394 `AES-256-KW` & `AES-256-GCM` key wrapping (`wrapKey` / `unwrapKey`), secret zeroization (`wipeBytes`), and high-entropy passphrase utilities
   - SHA-2 _(SHA-256, SHA-384, SHA-512)_, SHA-3 _(SHA3-256/384/512)_, BLAKE2b, and constant-time HMAC verification
-  - Argon2id default password hashing (with bcrypt support)
-  - Legacy RSA encryption/signing _(deprecated for new systems; see Post-Quantum Migration Guide)_ and Ed25519 digital signatures
+  - Argon2id default password hashing (with bcrypt support), native `Ed25519` / `X25519`, and legacy RSA _(deprecated for new systems; see Post-Quantum Migration Guide)_
 
 - 🛡️ **Secure Random Number Generation**
   - Fortuna CSPRNG implementation
