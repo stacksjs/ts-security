@@ -3,7 +3,14 @@ import { decode, encode, pem } from 'ts-pem'
 import { rsa } from 'ts-rsa'
 import { createBuffer } from 'ts-security-utils'
 import { inspectCertificate, inspectPublicKeyPem } from './inspect'
-import { createCsr, createSelfSignedCertificate, verifyCertificateSignature } from './x509'
+import {
+  createCsr,
+  createSelfSignedCertificate,
+  issueCertificate,
+  verifyCertificateChain,
+  verifyCertificateSignature,
+  verifyCsrSignature,
+} from './x509'
 
 interface CustomError extends Error {
   headerType?: string
@@ -17,7 +24,11 @@ interface CustomError extends Error {
  * @return the private key.
  */
 export function privateKeyFromPem(pem: string): any {
-  const msg = decode(pem)[0]
+  const messages = decode(pem)
+  if (messages.length === 0) {
+    throw new Error('Could not convert private key from PEM; no valid PEM block found.')
+  }
+  const msg = messages[0]
 
   if (msg.type !== 'PRIVATE KEY' && msg.type !== 'RSA PRIVATE KEY') {
     const error: CustomError = new Error('Could not convert private key from PEM; PEM header type is not "PRIVATE KEY" or "RSA PRIVATE KEY".')
@@ -43,7 +54,7 @@ export function privateKeyFromPem(pem: string): any {
  *
  * @return the PEM-formatted private key.
  */
-export function privateKeyToPem(key: any, maxline: number): string {
+export function privateKeyToPem(key: any, maxline = 64): string {
   // convert to ASN.1, then DER, then PEM-encode
   const msg = {
     type: 'RSA PRIVATE KEY',
@@ -65,7 +76,7 @@ export function privateKeyToPem(key: any, maxline: number): string {
  *
  * @return the PEM-formatted private key.
  */
-export function privateKeyInfoToPem(pki: any, maxline: number): string {
+export function privateKeyInfoToPem(pki: any, maxline = 64): string {
   // convert to DER, then PEM-encode
   const msg = {
     type: 'PRIVATE KEY',
@@ -86,8 +97,11 @@ export interface PKI {
   inspectPublicKeyPem: typeof inspectPublicKeyPem
   inspectCertificate: typeof inspectCertificate
   createSelfSignedCertificate: typeof createSelfSignedCertificate
+  issueCertificate: typeof issueCertificate
   createCsr: typeof createCsr
   verifyCertificateSignature: typeof verifyCertificateSignature
+  verifyCsrSignature: typeof verifyCsrSignature
+  verifyCertificateChain: typeof verifyCertificateChain
 }
 
 export const pki: PKI = {
@@ -97,8 +111,11 @@ export const pki: PKI = {
   inspectPublicKeyPem,
   inspectCertificate,
   createSelfSignedCertificate,
+  issueCertificate,
   createCsr,
   verifyCertificateSignature,
+  verifyCsrSignature,
+  verifyCertificateChain,
 }
 
 export default pki
