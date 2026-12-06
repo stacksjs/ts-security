@@ -2,6 +2,24 @@
 title: Certificate Management
 description: Comprehensive guide to managing SSL/TLS certificates with ts-security
 ---
+
+# Certificate Management
+
+> **Post-Quantum Certificate Guidance:** For production TLS certificates today, prefer **ECDSA P-384 (`secp384r1`) with SHA-384** paired with **X25519MLKEM768** TLS 1.3 key exchange, and plan to adopt native post-quantum certificates (Merkle Tree Certificates / ML-DSA) as CA and browser support rolls out. RSA-2048 is deprecated by NIST IR 8547 and should only be used for legacy compatibility. See the [Post-Quantum Migration Guide](/guide/post-quantum-migration).
+
+## Self-Signed Development Certificate (Legacy RSA Interop)
+
+```typescript
+import { pki, rsa, sha256 } from 'ts-security'
+
+function createSelfSignedCert() {
+  const keys = rsa.generateKeyPair({ bits: 3072 })
+  const cert = pki.createCertificate()
+
+  cert.publicKey = keys.publicKey
+  cert.serialNumber = Date.now().toString(16)
+  cert.validity.notBefore = new Date()
+  cert.validity.notAfter = new Date()
   cert.validity.notAfter.setFullYear(
     cert.validity.notBefore.getFullYear() + 1
   )

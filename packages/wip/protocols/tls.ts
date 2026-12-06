@@ -1829,6 +1829,7 @@ function handleChangeCipherSpec(c: any, record: any) {
  * @param record the record.
  * @param length the length of the handshake message.
  */
+// eslint-disable-next-line pickier/no-unused-vars
 function handleFinished(c: any, record: any, length: number) {
   // rewind to get full bytes for message so it can be manually
   // digested below (special case for Finished messages because they
@@ -2234,6 +2235,7 @@ const CCV = 3 // rcv certificate verify
 const CCC = 4 // rcv change cipher spec
 const CFI = 5 // rcv finished
 const CAD = 6 // rcv application data
+// eslint-disable-next-line pickier/no-unused-vars
 const CER = 7 // not expecting any messages at this point
 
 // map client current expect state and content type to function

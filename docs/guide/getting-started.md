@@ -2,22 +2,42 @@
 title: Getting Started with ts-security
 description: Learn how to implement security features in your application using ts-security
 ---
-  tls,
+
+# Getting Started
+
+Import the cryptographic primitives and post-quantum utilities you need from `ts-security`:
+
+```typescript
+import {
+  aes,
+  generateHybridKemKeyPair,
+  generateMlDsaKeyPair,
+  generateP384KeyPair,
+  hmac,
+  hybridDecrypt,
+  hybridEncrypt,
+  pki,
+  sha256,
+  sha384,
 } from 'ts-security'
 ```
 
+> **Post-Quantum Note:** For new applications, prefer `AES-256-GCM`, `SHA-384`/`SHA-512`, `X25519MLKEM768` (`hybridEncrypt`/`hybridDecrypt`), `ML-DSA-65`/`ML-DSA-87`, and `ECDSA P-384` certificates over RSA-2048. See the [Post-Quantum Migration Guide](/guide/post-quantum-migration).
+
+## Core Examples
+
 ### AES Encryption
 
-Encrypt and decrypt data using AES with various modes:
+Encrypt and decrypt data using authenticated AES-256-GCM:
 
 ```typescript
 import { aes } from 'ts-security'
 
-// Generate a random key (256-bit for AES-256)
+// Generate a random key (256-bit for AES-256 / 128-bit post-quantum security)
 const key = crypto.getRandomValues(new Uint8Array(32))
 
-// Generate a random IV (initialization vector)
-const iv = crypto.getRandomValues(new Uint8Array(16))
+// Generate a random 12-byte (96-bit) IV as recommended by NIST SP 800-38D
+const iv = crypto.getRandomValues(new Uint8Array(12))
 
 // Create cipher in GCM mode (recommended for authenticated encryption)
 const cipher = aes.createCipher('AES-GCM', key)

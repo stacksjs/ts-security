@@ -3,6 +3,25 @@ title: HTTPS Setup
 description: Complete guide to setting up HTTPS with ts-security
 ---
 
+# HTTPS Setup
+
+> **Post-Quantum TLS Recommendation:** Terminate TLS 1.3 with hybrid **X25519MLKEM768** key exchange and **ECDSA P-384 (SHA-384)** certificates (scoring 96/100 on post-quantum web readiness today, with the final 4 points reserved for native PQ certificates like Merkle Tree Certificates). See the [Post-Quantum Migration Guide](/guide/post-quantum-migration) for Nginx, Caddy, Cloudflare, Vercel, and OpenSSL 3.5+ examples.
+
+## Creating a Local Development Certificate
+
+```typescript
+import { pki, rsa } from 'ts-security'
+
+export function createLocalhostCertificate() {
+  const keys = rsa.generateKeyPair({ bits: 3072 })
+  const cert = pki.createCertificate()
+
+  cert.publicKey = keys.publicKey
+  cert.serialNumber = Date.now().toString(16)
+  cert.validity.notBefore = new Date()
+  cert.validity.notAfter = new Date()
+  cert.validity.notAfter.setFullYear(cert.validity.notBefore.getFullYear() + 1)
+
   const attrs = [
     { shortName: 'CN', value: 'localhost' },
     { shortName: 'O', value: 'Development' },
