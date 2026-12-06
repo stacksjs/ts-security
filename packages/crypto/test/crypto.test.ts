@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'bun:test'
-import { decrypt, encrypt } from '../src/encrypt'
-import { generateHex, generateKey, randomBytes, randomInt } from '../src/key'
-import { hashPassword, verifyPassword } from '../src/password'
+import {
+  DEFAULT_PBKDF2_ITERATIONS,
+  decrypt,
+  decryptWithKey,
+  encrypt,
+  encryptWithKey,
+  hkdf,
+} from '../src/encrypt'
+import { blake2b512, hmac, sha3_256, sha3_384, sha3_512, sha384, verifyHmac } from '../src/hash'
+import { constantTimeEqual, generateHex, generateKey, randomBytes, randomInt } from '../src/key'
+import { bcrypt, hashPassword, verifyPassword } from '../src/password'
 
 describe('AES-GCM encrypt/decrypt', () => {
   it('round-trips a message', async () => {
@@ -50,9 +58,68 @@ describe('AES-GCM encrypt/decrypt', () => {
     const { encrypted } = await encrypt('with custom iv', 'pw', { iv })
     expect(await decrypt(encrypted, 'pw')).toBe('with custom iv')
   })
+
+  it('supports keyLength option on both encrypt and decrypt', async () => {
+    const { encrypted } = await encrypt('aes-192 payload', 'pw', { keyLength: 192 })
+    expect(await decrypt(encrypted, 'pw', { keyLength: 192 })).toBe('aes-192 payload')
+  })
+
+  it('binds and verifies Additional Authenticated Data (AAD)', async () => {
+    const { encrypted } = await encrypt('payload', 'pw', { additionalData: 'tenant:42' })
+    expect(await decrypt(encrypted, 'pw', { additionalData: 'tenant:42' })).toBe('payload')
+    await expect(decrypt(encrypted, 'pw', { additionalData: 'tenant:99' })).rejects.toThrow()
+    await expect(decrypt(encrypted, 'pw')).rejects.toThrow()
+  })
+
+  it('uses >= 600,000 PBKDF2 iterations by default and rejects weak iteration counts', async () => {
+    expect(DEFAULT_PBKDF2_ITERATIONS).toBeGreaterThanOrEqual(600_000)
+    await expect(encrypt('msg', 'pw', { iterations: 1000 })).rejects.toThrow('iterations')
+    const legacy = await encrypt('legacy', 'pw', { iterations: 100_000 })
+    expect(await decrypt(legacy.encrypted, 'pw', { iterations: 100_000 })).toBe('legacy')
+  })
+
+  it('supports raw 256-bit key encryptWithKey/decryptWithKey with AAD', async () => {
+    const key = randomBytes(32)
+    const { encrypted } = await encryptWithKey('quantum-safe data', key, { additionalData: 'v1' })
+    const plain = await decryptWithKey(encrypted, key, { additionalData: 'v1' })
+    expect(new TextDecoder().decode(plain)).toBe('quantum-safe data')
+    await expect(decryptWithKey(encrypted, key, { additionalData: 'v2' })).rejects.toThrow()
+    await expect(encryptWithKey('x', randomBytes(10))).rejects.toThrow('16, 24, or 32 bytes')
+  })
+
+  it('derives deterministic domain-separated keys with HKDF-SHA-384', async () => {
+    const ikm = randomBytes(32)
+    const salt = randomBytes(32)
+    const k1 = await hkdf(ikm, { salt, info: 'ts-security:enc', length: 32 })
+    const k2 = await hkdf(ikm, { salt, info: 'ts-security:enc', length: 32 })
+    const k3 = await hkdf(ikm, { salt, info: 'ts-security:mac', length: 32 })
+    expect(k1.length).toBe(32)
+    expect(constantTimeEqual(k1, k2)).toBe(true)
+    expect(constantTimeEqual(k1, k3)).toBe(false)
+  })
 })
 
-describe('app key generation', () => {
+describe('modern hashing and HMAC verification', () => {
+  it('computes SHA-384, SHA-3, and BLAKE2b-512 digests', () => {
+    expect(sha384('abc')).toBe(
+      'cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7',
+    )
+    expect(sha3_256('abc')).toBe('3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532')
+    expect(sha3_384('abc').length).toBe(96)
+    expect(sha3_512('abc').length).toBe(128)
+    expect(blake2b512('abc').length).toBe(128)
+  })
+
+  it('verifies HMAC-SHA-384 in constant time', () => {
+    const key = randomBytes(32)
+    const mac = hmac('important message', key, 'sha384')
+    expect(mac.length).toBe(96)
+    expect(verifyHmac('important message', key, mac, 'sha384')).toBe(true)
+    expect(verifyHmac('tampered message', key, mac, 'sha384')).toBe(false)
+  })
+})
+
+describe('app key generation and random utilities', () => {
   it('generates a key with >= 256 bits of entropy by default', () => {
     const key = generateKey()
     expect(key.startsWith('base64:')).toBe(true)
@@ -63,6 +130,17 @@ describe('app key generation', () => {
   it('produces distinct keys each call', () => {
     expect(generateKey()).not.toBe(generateKey())
     expect(generateHex()).not.toBe(generateHex())
+  })
+
+  it('chunks randomBytes requests larger than 65536 bytes and validates length', () => {
+    expect(randomBytes(70000).length).toBe(70000)
+    expect(() => randomBytes(-1)).toThrow(RangeError)
+  })
+
+  it('compares values in constant time', () => {
+    expect(constantTimeEqual('abc', 'abc')).toBe(true)
+    expect(constantTimeEqual('abc', 'abd')).toBe(false)
+    expect(constantTimeEqual('abc', 'abcd')).toBe(false)
   })
 })
 
@@ -75,14 +153,17 @@ describe('randomInt', () => {
     }
   })
 
-  it('handles a single-value range', () => {
+  it('handles a single-value range and validates bounds', () => {
     expect(randomInt(5, 5)).toBe(5)
+    expect(() => randomInt(10, 5)).toThrow(RangeError)
+    expect(() => randomInt(1.5, 5)).toThrow(RangeError)
   })
 })
 
 describe('password hashing', () => {
-  it('hashes and verifies with the default algorithm', async () => {
+  it('defaults to argon2id and verifies correctly', async () => {
     const hash = await hashPassword('s3cr3t-pw')
+    expect(hash.startsWith('$argon2id$')).toBe(true)
     expect(await verifyPassword('s3cr3t-pw', hash)).toBe(true)
     expect(await verifyPassword('wrong-pw', hash)).toBe(false)
   })
@@ -91,5 +172,17 @@ describe('password hashing', () => {
     const hash = await hashPassword('s3cr3t-pw', { algorithm: 'argon2id', timeCost: 2 })
     expect(hash.startsWith('$argon2id$')).toBe(true)
     expect(await verifyPassword('s3cr3t-pw', hash)).toBe(true)
+  })
+
+  it('rejects >72-byte bcrypt passwords unless explicitly allowed', async () => {
+    const longPassword = 'a'.repeat(80)
+    await expect(bcrypt(longPassword, 10)).rejects.toThrow('72-byte')
+    const hash = await bcrypt(longPassword, 10, { allowBcryptTruncation: true })
+    expect(await verifyPassword(longPassword, hash)).toBe(true)
+  })
+
+  it('validates bcrypt cost bounds', async () => {
+    await expect(bcrypt('pw', 3)).rejects.toThrow(RangeError)
+    await expect(bcrypt('pw', 32)).rejects.toThrow(RangeError)
   })
 })
