@@ -367,6 +367,29 @@ export function estimateCores(options: any, callback: any): void {
   }
 }
 
+/**
+ * Constant-time equality comparison for binary strings or byte arrays.
+ * Avoids timing side-channels when comparing MACs, authentication tags, or digests.
+ */
+export function timingSafeEqual(a: string | Uint8Array, b: string | Uint8Array): boolean {
+  const aBytes = typeof a === 'string'
+    ? Uint8Array.from(a, ch => ch.charCodeAt(0) & 0xFF)
+    : a
+  const bBytes = typeof b === 'string'
+    ? Uint8Array.from(b, ch => ch.charCodeAt(0) & 0xFF)
+    : b
+
+  // Compare against self on length mismatch so loop timing does not short-circuit
+  const lenMismatch = aBytes.length !== bBytes.length ? 1 : 0
+  const compareTarget = lenMismatch ? aBytes : bBytes
+
+  let diff = lenMismatch
+  for (let i = 0; i < aBytes.length; ++i) {
+    diff |= aBytes[i] ^ compareTarget[i]
+  }
+  return diff === 0
+}
+
 export interface Utils {
   encodeUtf8: (bytes: string) => string
   decodeUtf8: (bytes: string) => string
@@ -377,6 +400,7 @@ export interface Utils {
   fillString: (char: string, count: number) => string
   hexToBytes: (hex: string) => string
   estimateCores: (options: any, callback: any) => void
+  timingSafeEqual: (a: string | Uint8Array, b: string | Uint8Array) => boolean
 }
 
 export const utils: Utils = {
@@ -389,6 +413,7 @@ export const utils: Utils = {
   fillString,
   hexToBytes,
   estimateCores,
+  timingSafeEqual,
 }
 
 export type { ByteStringBuffer }

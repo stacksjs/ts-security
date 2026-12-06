@@ -177,8 +177,14 @@ export const prng_aes: PRNGAes = {
   },
 
   increment(seed: number[]): number[] {
-    // FIXME: do we care about carry or signed issues?
-    ++seed[3]
+    // 128-bit unsigned big-endian counter increment with carry propagation
+    for (let i = seed.length - 1; i >= 0; --i) {
+      const next = ((seed[i] >>> 0) + 1) >>> 0
+      seed[i] = next
+      if (next !== 0) {
+        break
+      }
+    }
     return seed
   },
 
@@ -187,20 +193,83 @@ export const prng_aes: PRNGAes = {
   }
 }
 
+const MAX_GET_RANDOM_VALUES_BYTES = 65536
+
+/**
+ * Fill a Uint8Array with cryptographically secure random bytes from the
+ * runtime's native CSPRNG, chunking requests larger than 65536 bytes.
+ * Fails closed if no CSPRNG is available.
+ */
+function getNativeRandomBytes(count: number): Uint8Array {
+  const _global = typeof globalThis !== 'undefined' ? globalThis : {} as any
+  const cryptoObj: Crypto | undefined = _global.crypto?.getRandomValues
+    ? _global.crypto
+    : _global.msCrypto?.getRandomValues
+      ? _global.msCrypto
+      : undefined
+
+  if (!cryptoObj) {
+    throw new Error('No cryptographic random number generator available.')
+  }
+
+  const out = new Uint8Array(count)
+  for (let offset = 0; offset < count; offset += MAX_GET_RANDOM_VALUES_BYTES) {
+    const chunkLen = Math.min(MAX_GET_RANDOM_VALUES_BYTES, count - offset)
+    cryptoObj.getRandomValues(out.subarray(offset, offset + chunkLen))
+  }
+  return out
+}
+
+function uint8ArrayToBinaryString(bytes: Uint8Array): string {
+  let out = ''
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize)
+    out += String.fromCharCode.apply(null, Array.from(slice))
+  }
+  return out
+}
+
 /**
  * Creates a new instance of the PRNG.
  * This function initializes a new generator with its own state,
- * allowing multiple independent random number streams.
+ * seeded from the runtime CSPRNG and any additionally collected entropy.
  *
  * @returns a new PRNG context
  */
 export function spawnPrng(): PRNG {
   // Internal state
-  let key: number[] = Array.from({ length: 4 }).fill(0) as number[]
-  let seed: number[] = Array.from({ length: 4 }).fill(0) as number[]
+  let key: number[] = []
+  let seed: number[] = []
+  let seeded = false
   let time = 0
   let collected = 0
   const entropyPool = localCreateBuffer()
+
+  function reseed(now: number): void {
+    // Always mix fresh OS CSPRNG entropy (32 bytes) with any collected pool entropy
+    const osEntropy = uint8ArrayToBinaryString(getNativeRandomBytes(32))
+    const poolEntropy = entropyPool.getBytes()
+
+    const keyMd = prng_aes.md
+    keyMd.update(osEntropy)
+    keyMd.update(poolEntropy)
+    keyMd.update('ts-security-prng-key')
+    const keyDigest = keyMd.digest().getBytes()
+
+    const seedMd = prng_aes.md
+    seedMd.update(keyDigest)
+    seedMd.update(osEntropy)
+    seedMd.update('ts-security-prng-seed')
+    const seedDigest = seedMd.digest().getBytes()
+
+    key = prng_aes.formatKey(keyDigest.slice(0, 16))
+    seed = prng_aes.formatSeed(seedDigest.slice(0, 16))
+    seeded = true
+    time = now
+    collected = 0
+    entropyPool.clear()
+  }
 
   const ctx: PRNG = {
     getBytes(count: number, callback?: (err: Error | null, bytes: string) => void): void | string {
@@ -212,31 +281,37 @@ export function spawnPrng(): PRNG {
     },
 
     generate(count: number, callback?: (err: Error | null, bytes: string) => void): string {
-      if (count <= 0)
+      if (!Number.isFinite(count) || count <= 0) {
+        if (callback)
+          callback(null, '')
         return ''
-
-      // Reseed if necessary (every 100ms or if enough entropy collected)
-      const now = +new Date()
-      if (now - time >= 100 || collected >= 32) {
-        const entropy = entropyPool.getBytes()
-        key = prng_aes.formatKey(entropy)
-        seed = prng_aes.formatSeed(entropy)
-        time = now
-        collected = 0
-        entropyPool.clear()
       }
 
-      // Generate random bytes
-      let bytes = ''
-      while (count > 0) {
+      const requested = Math.floor(count)
+
+      // Reseed on first use, every 100ms, or when enough extra entropy is collected
+      const now = Date.now()
+      if (!seeded || now - time >= 100 || collected >= 32) {
+        reseed(now)
+      }
+
+      // Generate fresh OS CSPRNG bytes and XOR with the internal PRNG stream
+      // so output is always at least as strong as the native OS CSPRNG.
+      const nativeBytes = getNativeRandomBytes(requested)
+      let remaining = requested
+      let prngBytes = ''
+      while (remaining > 0) {
         seed = prng_aes.increment(seed)
-        bytes += prng_aes.cipher(key, seed)
-        count -= 16
+        prngBytes += prng_aes.cipher(key, seed)
+        remaining -= 16
       }
 
-      // Truncate to the exact length requested
-      if (bytes.length > count)
-        bytes = bytes.substr(0, count)
+      const combined = new Uint8Array(requested)
+      for (let i = 0; i < requested; ++i) {
+        combined[i] = nativeBytes[i] ^ (prngBytes.charCodeAt(i) & 0xFF)
+      }
+
+      const bytes = uint8ArrayToBinaryString(combined)
 
       // Handle callback if provided
       if (callback)
@@ -281,13 +356,13 @@ export function getRandomValues(arr: Uint32Array): Uint32Array {
 // Expose PRNG spawning capability
 export const createInstance: () => PRNG = spawnPrng
 
+// Export the shared random API
+export const random: PRNG = createInstance()
+
 export function getBytes(count: number): string | void {
-  return createInstance().getBytes(count)
+  return random.getBytes(count)
 }
 
 export function getBytesSync(count: number): string {
-  return createInstance().getBytesSync(count)
+  return random.getBytesSync(count)
 }
-
-// Export the random API
-export const random: PRNG = createInstance()

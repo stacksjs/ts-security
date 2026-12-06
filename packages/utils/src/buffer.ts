@@ -76,8 +76,11 @@ export function createBuffer(b?: string | ArrayBuffer | Uint8Array): ByteStringB
     },
 
     fillWithByte(b: number, n: number): ByteStringBuffer {
+      if (n <= 0) {
+        return this;
+      }
       b &= 0xFF;
-      const c = String.fromCharCode(b);
+      let c = String.fromCharCode(b);
       const added = n;
       while (n > 0) {
         if (n & 1) {
@@ -85,7 +88,7 @@ export function createBuffer(b?: string | ArrayBuffer | Uint8Array): ByteStringB
         }
         n >>>= 1;
         if (n > 0) {
-          this.data += this.data;
+          c += c;
         }
       }
       this._optimizeConstructedString(added);
