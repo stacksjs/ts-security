@@ -33,8 +33,12 @@ function rotl(x: number, shift: number): number {
 
 /**
  * SHA-1 implementation
+ *
+ * @deprecated SHA-1 is cryptographically broken against collision attacks (SHAttered / NIST SP 800-131A).
+ * Retained only for legacy compatibility (e.g. RFC 4226/6238 HMAC-SHA1 TOTP or legacy X.509 parsing).
+ * Use SHA-384, SHA-512, or SHA-3 (`sha384`, `sha512`, `sha3_384`) for all new security applications.
  */
-export const sha1 = {
+export const sha1: { create: () => MessageDigest } = {
   /**
    * Creates a SHA-1 message digest object
    */
@@ -83,16 +87,17 @@ export const sha1 = {
           }
         }
 
-        // Update message length
+        // Update message length (64-bit unsigned bit counter: [low32, high32])
         const len = (msg as ByteStringBuffer).length()
         this.messageLength += len
-        const lenBits = len * 8
-        this.fullMessageLength[0] += lenBits
-
-        // Handle overflow
-        if (this.fullMessageLength[0] < lenBits) {
-          this.fullMessageLength[1]++
-        }
+        const totalNewBits = len * 8
+        const lowBits = totalNewBits >>> 0
+        const highBits = Math.floor(totalNewBits / 0x100000000) >>> 0
+        const newLow = this.fullMessageLength[0] + lowBits
+        this.fullMessageLength[0] = newLow >>> 0
+        this.fullMessageLength[1] = (
+          this.fullMessageLength[1] + highBits + Math.floor(newLow / 0x100000000)
+        ) >>> 0
 
         // Add message to input buffer
         _input.putBuffer(msg as ByteStringBuffer)
@@ -211,10 +216,9 @@ export const sha1 = {
      * Finalize the hash with the given input
      */
     function _finalizeHash(input: ByteStringBuffer, finalState: SHA1State, messageLength: number[]) {
-      // Add padding
-      const bitLength = messageLength[0] + (messageLength[1] * 0x100000000)
-      const byteLength = Math.ceil(bitLength / 8)
-      const padLength = md.blockLength - ((byteLength + md.messageLengthSize) % md.blockLength)
+      // Add padding (64 divides 2^29, so byteLength mod 64 depends only on the low 32-bit word)
+      const byteLengthMod = (messageLength[0] >>> 3) % md.blockLength
+      const padLength = md.blockLength - ((byteLengthMod + md.messageLengthSize) % md.blockLength)
 
       // Add '1' bit and zeros
       input.putBytes(String.fromCharCode(0x80))

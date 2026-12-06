@@ -190,5 +190,15 @@ describe('SHA-1', () => {
       const hash = md.update('a'.repeat(120)).digest()
       expect(hash.toHex()).toBe('f34c1488385346a55709ba056ddd08280dd4c6d6')
     })
+
+    it('should carry 64-bit message bit length across 32-bit boundary without overflow', () => {
+      const md = sha1.create()
+      // Simulate state right below 2^32 bits (0xFFFFFFF0 bits = 512 MiB - 2 bytes)
+      md.fullMessageLength[0] = 0xFFFFFFF0
+      md.fullMessageLength[1] = 0
+      md.update('abcd') // +32 bits => wraps low word to 0x00000010 and increments high word to 1
+      expect(md.fullMessageLength[0]).toBe(0x00000010)
+      expect(md.fullMessageLength[1]).toBe(1)
+    })
   })
 })

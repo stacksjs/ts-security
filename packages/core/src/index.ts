@@ -39,6 +39,7 @@ export type { RSA, RSAKey, RSAKeyWithOps } from '../../rsa/src'
 
 export {
   createSHA384,
+  md5 as md5Digest,
   sha1 as sha1Digest,
   sha256 as sha256Digest,
   sha384 as sha384Digest,

@@ -42,6 +42,7 @@ export type { RSA, RSAKey, RSAKeyWithOps } from '../packages/rsa/src'
 // Streaming pure-TS MessageDigest factories (e.g. for legacy PKCS#1 / X.509 signing)
 export {
   createSHA384,
+  md5 as md5Digest,
   sha1 as sha1Digest,
   sha256 as sha256Digest,
   sha384 as sha384Digest,

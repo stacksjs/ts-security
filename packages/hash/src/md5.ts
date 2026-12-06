@@ -6,6 +6,7 @@
  */
 
 import type { ByteStringBuffer } from 'ts-security-utils'
+import type { MessageDigest } from './types'
 import { createBuffer, encodeUtf8, fillString } from 'ts-security-utils'
 
 interface MD5State {
@@ -15,20 +16,7 @@ interface MD5State {
   h3: number
 }
 
-interface MessageDigest {
-  algorithm: string
-  blockLength: number
-  digestLength: number
-  messageLength: number
-  fullMessageLength: number[]
-  messageLengthSize: number
-  messageLength64?: number[]
-  start: () => MessageDigest
-  update: (msg: string | ByteStringBuffer, encoding?: string) => MessageDigest
-  digest: () => ByteStringBuffer
-}
-
-interface MD5 {
+export interface MD5 {
   create: () => MessageDigest
 }
 
@@ -424,6 +412,13 @@ function _update(s: MD5State, w: number[], bytes: ByteStringBuffer): void {
   }
 }
 
+/**
+ * MD5 message digest factory.
+ *
+ * @deprecated MD5 is cryptographically broken (trivial chosen-prefix collisions).
+ * Retained solely for legacy checksum/interoperability purposes.
+ * Use SHA-384, SHA-512, or SHA-3 (`sha384`, `sha512`, `sha3_384`) for security applications.
+ */
 export const md5: MD5 = {
   create,
 }
