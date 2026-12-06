@@ -11,7 +11,7 @@ import {
 } from '../src/encrypt'
 import { blake2b512, hmac, sha3_256, sha3_384, sha3_512, sha384, verifyHmac } from '../src/hash'
 import { constantTimeEqual, generateHex, generateKey, randomBytes, randomInt } from '../src/key'
-import { bcrypt, hashPassword, verifyPassword } from '../src/password'
+import { bcrypt, hashPassword, needsRehash, verifyPassword, verifyPasswordSafe } from '../src/password'
 
 describe('AES-GCM encrypt/decrypt', () => {
   it('round-trips a message', async () => {
@@ -205,5 +205,23 @@ describe('password hashing', () => {
   it('validates bcrypt cost bounds', async () => {
     await expect(bcrypt('pw', 3)).rejects.toThrow(RangeError)
     await expect(bcrypt('pw', 32)).rejects.toThrow(RangeError)
+  })
+
+  it('detects outdated algorithms/costs via needsRehash and supports timing-safe verifyPasswordSafe', async () => {
+    const argonHash = await hashPassword('s3cr3t-pw', { algorithm: 'argon2id', memoryCost: 65536, timeCost: 3 })
+    const weakArgon = await hashPassword('s3cr3t-pw', { algorithm: 'argon2id', memoryCost: 16384, timeCost: 2 })
+    const bcryptHash = await bcrypt('s3cr3t-pw', 10)
+
+    expect(needsRehash(argonHash)).toBe(false)
+    expect(needsRehash(weakArgon)).toBe(true)
+    expect(needsRehash(bcryptHash)).toBe(true) // default target is argon2id
+    expect(needsRehash(bcryptHash, { algorithm: 'bcrypt', cost: 10 })).toBe(false)
+    expect(needsRehash(bcryptHash, { algorithm: 'bcrypt', cost: 12 })).toBe(true)
+    expect(needsRehash('invalid-hash-format')).toBe(true)
+
+    expect(await verifyPasswordSafe('s3cr3t-pw', argonHash)).toBe(true)
+    expect(await verifyPasswordSafe('wrong-pw', argonHash)).toBe(false)
+    expect(await verifyPasswordSafe('s3cr3t-pw', null)).toBe(false)
+    expect(await verifyPasswordSafe('s3cr3t-pw', undefined)).toBe(false)
   })
 })

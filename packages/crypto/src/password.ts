@@ -78,6 +78,64 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return await Bun.password.verify(password, hash)
 }
 
+let cachedDummyHash: string | null = null
+
+/**
+ * Verify a password while mitigating account-enumeration timing side channels:
+ * if `hash` is `null`, `undefined`, or empty (e.g. unknown username), still
+ * executes a real Argon2id verification against a dummy hash before returning `false`.
+ */
+export async function verifyPasswordSafe(
+  password: string,
+  hash: string | null | undefined,
+): Promise<boolean> {
+  if (!hash) {
+    if (!cachedDummyHash) {
+      cachedDummyHash = await hashPassword('ts-security-dummy-timing-guard', {
+        algorithm: 'argon2id',
+        memoryCost: 65536,
+        timeCost: 3,
+      })
+    }
+    await Bun.password.verify(password, cachedDummyHash)
+    return false
+  }
+  return await Bun.password.verify(password, hash)
+}
+
+/**
+ * Check whether an existing stored password hash should be rehashed on next login
+ * (e.g. migrating legacy bcrypt hashes to Argon2id, or raising memory/time cost).
+ */
+export function needsRehash(hash: string, options?: HashPasswordOptions): boolean {
+  const targetAlg = options?.algorithm ?? 'argon2id'
+
+  if (targetAlg === 'bcrypt') {
+    const targetCost = options?.cost ?? DEFAULT_BCRYPT_COST
+    const match = /^\$2[aby]\$(\d{2})\$/.exec(hash)
+    if (!match) {
+      return true
+    }
+    const currentCost = Number.parseInt(match[1], 10)
+    return Number.isNaN(currentCost) || currentCost < targetCost
+  }
+
+  const targetMem = options?.memoryCost ?? 65536
+  const targetTime = options?.timeCost ?? 3
+  const argonRe = new RegExp('^\\$(argon2id|argon2i|argon2d)\\$v=\\d+\\$m=(\\d+),t=(\\d+),p=\\d+\\$')
+  const match = argonRe.exec(hash)
+  if (!match) {
+    return true
+  }
+  const [, alg, memStr, timeStr] = match
+  if (alg !== targetAlg) {
+    return true
+  }
+  const currentMem = Number.parseInt(memStr, 10)
+  const currentTime = Number.parseInt(timeStr, 10)
+  return currentMem < targetMem || currentTime < targetTime
+}
+
 /**
  * Hash using bcrypt specifically (default cost: 12).
  * Prefer `argon2id` for new applications.
