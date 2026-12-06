@@ -63,6 +63,8 @@ export interface BaseConverter {
  * @returns A BaseConverter object with encode and decode methods.
  */
 export function base(ALPHABET: Alphabet = ALPHABETS.BASE58): BaseConverter {
+  if (ALPHABET.length < 2)
+    throw new TypeError('Alphabet too short')
   if (ALPHABET.length >= 255)
     throw new TypeError('Alphabet too long')
 
@@ -74,6 +76,8 @@ export function base(ALPHABET: Alphabet = ALPHABETS.BASE58): BaseConverter {
   for (let i = 0; i < ALPHABET.length; i++) {
     const x = ALPHABET.charAt(i)
     const xc = x.charCodeAt(0)
+    if (xc > 255)
+      throw new TypeError('Alphabet must contain only single-byte characters')
 
     if (BASE_MAP[xc] !== 255)
       throw new TypeError(`${x} is ambiguous`)
@@ -184,8 +188,9 @@ export function base(ALPHABET: Alphabet = ALPHABETS.BASE58): BaseConverter {
 
     // Process the characters.
     while (psz < source.length) {
-      // Decode character
-      let carry = BASE_MAP[source.charCodeAt(psz)]
+      // Decode character (reject non-ASCII code points >= 256 as well as unmapped bytes)
+      const code = source.charCodeAt(psz)
+      let carry = code < 256 ? BASE_MAP[code] : 255
 
       // Invalid character
       if (carry === 255)
@@ -239,6 +244,36 @@ export const base16: BaseConverter = base(ALPHABETS.BASE16)
 export const base11: BaseConverter = base(ALPHABETS.BASE11)
 export const base8: BaseConverter = base(ALPHABETS.BASE8)
 export const base2: BaseConverter = base(ALPHABETS.BASE2)
+
+/**
+ * RFC 4648 Section 5 Base64url encode (unpadded, URL- and filename-safe).
+ */
+export function base64urlEncode(input: Uint8Array | string): string {
+  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input
+  return Buffer.from(bytes)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '')
+}
+
+/**
+ * RFC 4648 Section 5 Base64url decode with strict alphabet and length validation.
+ */
+export function base64urlDecode(input: string): Uint8Array {
+  if (typeof input !== 'string') {
+    throw new TypeError('Expected String')
+  }
+  if (input.length === 0) {
+    return new Uint8Array(0)
+  }
+  if (!/^[A-Za-z0-9_-]+$/.test(input) || input.length % 4 === 1) {
+    throw new Error('Invalid base64url input')
+  }
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/')
+    + '='.repeat((4 - (input.length % 4)) % 4)
+  return new Uint8Array(Buffer.from(padded, 'base64'))
+}
 
 // Export the base function as default
 export default base
