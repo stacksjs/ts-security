@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { createBuffer, decodeUtf8, encodeUtf8, getBytesSync, prng_aes, random, spawnPrng, timingSafeEqual } from '../src'
+import { createBuffer, decode64, decodeUtf8, encode64, encodeUtf8, getBytesSync, hexToBytes, prng_aes, random, spawnPrng, timingSafeEqual } from '../src'
 
 describe('ByteStringBuffer.fillWithByte', () => {
   it('appends exact fill bytes without duplicating existing buffer contents', () => {
@@ -102,5 +102,21 @@ describe('UTF-8 encoding / decoding (TextEncoder / TextDecoder)', () => {
   it('throws on invalid UTF-8 byte sequences in decodeUtf8', () => {
     expect(() => decodeUtf8('\xFF\xFE')).toThrow()
     expect(() => decodeUtf8('\xC3\x28')).toThrow()
+  })
+})
+
+describe('hexToBytes & decode64 input hardening', () => {
+  it('rejects non-hex characters in hexToBytes instead of emitting NUL bytes', () => {
+    expect(hexToBytes('48656c6c6f')).toBe('Hello')
+    expect(hexToBytes('')).toBe('')
+    expect(() => hexToBytes('zzzz')).toThrow('Invalid hexadecimal string')
+    expect(() => hexToBytes('48 65')).toThrow('Invalid hexadecimal string')
+  })
+
+  it('handles unpadded base64 cleanly and rejects truncated 1-char tail groups in decode64', () => {
+    expect(decode64(encode64('hello!'))).toBe('hello!')
+    expect(decode64('SGVsbG8')).toBe('Hello') // unpadded valid base64
+    expect(() => decode64('A')).toThrow('Invalid base64 string length')
+    expect(() => decode64('SGVsb')).toThrow('Invalid base64 string length')
   })
 })

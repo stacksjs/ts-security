@@ -38,4 +38,9 @@ describe('ASN.1 DER parser security hardening', () => {
     const parsed = asn1.fromDer(der)
     expect(asn1.derToInteger(parsed.value)).toBe(42)
   })
+
+  it('rejects Invalid Date in dateToUtcTime and dateToGeneralizedTime', () => {
+    expect(() => asn1.dateToUtcTime(new Date('not-a-date'))).toThrow(RangeError)
+    expect(() => asn1.dateToGeneralizedTime(new Date('not-a-date'))).toThrow(RangeError)
+  })
 })

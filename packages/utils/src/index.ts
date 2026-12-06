@@ -194,17 +194,26 @@ export function encode64(input: string, maxline?: number): string {
  */
 export function decode64(input: string): string {
   // remove all non-base64 characters
-  input = input.replace(/[^A-Z0-9+/=]/gi, '')
+  let clean = input.replace(/[^A-Z0-9+/=]/gi, '')
+  if (clean.length === 0) {
+    return ''
+  }
+  if (clean.length % 4 === 1) {
+    throw new Error('Invalid base64 string length')
+  }
+  while (clean.length % 4 !== 0) {
+    clean += '='
+  }
 
   let output = ''
   let enc1, enc2, enc3, enc4
   let i = 0
 
-  while (i < input.length) {
-    enc1 = _base64Idx[input.charCodeAt(i++) - 43]
-    enc2 = _base64Idx[input.charCodeAt(i++) - 43]
-    enc3 = _base64Idx[input.charCodeAt(i++) - 43]
-    enc4 = _base64Idx[input.charCodeAt(i++) - 43]
+  while (i < clean.length) {
+    enc1 = _base64Idx[clean.charCodeAt(i++) - 43]
+    enc2 = _base64Idx[clean.charCodeAt(i++) - 43]
+    enc3 = _base64Idx[clean.charCodeAt(i++) - 43]
+    enc4 = _base64Idx[clean.charCodeAt(i++) - 43]
 
     output += String.fromCharCode((enc1 << 2) | (enc2 >> 4))
     if (enc3 !== 64) {
@@ -254,7 +263,12 @@ export function decodeUtf8(bytes: string): string {
  * @return the binary-encoded string of bytes.
  */
 export function hexToBytes(hex: string): string {
-  // TODO: deprecate: "Deprecated. Use util.binary.hex.decode instead."
+  if (hex.length === 0) {
+    return ''
+  }
+  if (!/^[0-9a-fA-F]+$/.test(hex)) {
+    throw new Error('Invalid hexadecimal string')
+  }
   let rval = ''
   let i = 0
   if ((hex.length & 1) === 1) {
@@ -265,7 +279,7 @@ export function hexToBytes(hex: string): string {
 
   // convert 2 characters (1 byte) at a time
   for (; i < hex.length; i += 2) {
-    rval += String.fromCharCode(Number.parseInt(hex.substr(i, 2), 16))
+    rval += String.fromCharCode(Number.parseInt(hex.slice(i, i + 2), 16))
   }
 
   return rval

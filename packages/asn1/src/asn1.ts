@@ -1064,15 +1064,17 @@ export function generalizedTimeToDate(gentime: string): Date {
  * @return the UTCTime value.
  */
 export function dateToUtcTime(date: Date): string {
-  // TODO: validate; currently assumes proper format
   if (typeof date === 'string')
     return date
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    throw new RangeError('Invalid Date provided to dateToUtcTime')
+  }
 
   let rval = ''
 
   // create format YYMMDDhhmmssZ
   const format = []
-  format.push((`${date.getUTCFullYear()}`).substr(2))
+  format.push(String(date.getUTCFullYear()).padStart(4, '0').slice(-2))
   format.push(`${date.getUTCMonth() + 1}`)
   format.push(`${date.getUTCDate()}`)
   format.push(`${date.getUTCHours()}`)
@@ -1099,16 +1101,18 @@ export function dateToUtcTime(date: Date): string {
  * @return the GeneralizedTime value as a string.
  */
 export function dateToGeneralizedTime(date: Date): string {
-  // TODO: validate; currently assumes proper format
   if (typeof date === 'string') {
     return date
+  }
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    throw new RangeError('Invalid Date provided to dateToGeneralizedTime')
   }
 
   let rval = ''
 
   // create format YYYYMMDDHHMMSSZ
   const format = []
-  format.push(`${date.getUTCFullYear()}`)
+  format.push(String(date.getUTCFullYear()).padStart(4, '0'))
   format.push(`${date.getUTCMonth() + 1}`)
   format.push(`${date.getUTCDate()}`)
   format.push(`${date.getUTCHours()}`)
