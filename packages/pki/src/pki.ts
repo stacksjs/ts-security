@@ -3,6 +3,7 @@ import { decode, encode, pem } from 'ts-pem'
 import { rsa } from 'ts-rsa'
 import { createBuffer } from 'ts-security-utils'
 import { inspectCertificate, inspectPublicKeyPem } from './inspect'
+import { createCsr, createSelfSignedCertificate, verifyCertificateSignature } from './x509'
 
 interface CustomError extends Error {
   headerType?: string
@@ -84,6 +85,9 @@ export interface PKI {
   privateKeyInfoToPem: typeof privateKeyInfoToPem
   inspectPublicKeyPem: typeof inspectPublicKeyPem
   inspectCertificate: typeof inspectCertificate
+  createSelfSignedCertificate: typeof createSelfSignedCertificate
+  createCsr: typeof createCsr
+  verifyCertificateSignature: typeof verifyCertificateSignature
 }
 
 export const pki: PKI = {
@@ -92,6 +96,9 @@ export const pki: PKI = {
   privateKeyInfoToPem,
   inspectPublicKeyPem,
   inspectCertificate,
+  createSelfSignedCertificate,
+  createCsr,
+  verifyCertificateSignature,
 }
 
 export default pki
