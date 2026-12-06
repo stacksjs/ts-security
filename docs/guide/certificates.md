@@ -7,6 +7,50 @@ description: Comprehensive guide to managing SSL/TLS certificates with ts-securi
 
 > **Post-Quantum Certificate Guidance:** For production TLS certificates today, prefer **ECDSA P-384 (`secp384r1`) with SHA-384** paired with **X25519MLKEM768** TLS 1.3 key exchange, and plan to adopt native post-quantum certificates (Merkle Tree Certificates / ML-DSA) as CA and browser support rolls out. RSA-2048 is deprecated by NIST IR 8547 and should only be used for legacy compatibility. See the [Post-Quantum Migration Guide](/guide/post-quantum-migration).
 
+## Modern X.509 v3 Certificates & CSRs (ECDSA P-384 & Native ML-DSA)
+
+Use `createSelfSignedCertificate()`, `createCsr()`, and `verifyCertificateSignature()` to generate standards-compliant X.509 v3 certificates and PKCS#10 CSRs backed by native WebCrypto — verified compatible with OpenSSL 3.5+:
+
+```typescript
+import {
+  createCsr,
+  createSelfSignedCertificate,
+  inspectCertificate,
+  verifyCertificateSignature,
+} from 'ts-security'
+
+// 1. Interim NSA-aligned TLS certificate (ECDSA P-384 + SHA-384)
+const p384 = await createSelfSignedCertificate({
+  algorithm: 'ECDSA-P384',
+  commonName: 'localhost',
+  organization: 'My App',
+  dnsNames: ['localhost', '*.localhost'],
+  ipAddresses: ['127.0.0.1', '::1'],
+  validityDays: 90,
+})
+
+const verified = await verifyCertificateSignature(p384.certificatePem, p384.publicKey)
+const audit = inspectCertificate(p384.certificatePem)
+// audit.quantumSafe === false, audit.risk === 'info' (NSA interim P-384)
+
+// 2. Native post-quantum X.509 v3 certificate (FIPS 204 ML-DSA-65 / ML-DSA-87)
+const pqCert = await createSelfSignedCertificate({
+  algorithm: 'ML-DSA-65',
+  commonName: 'internal-ca.example.com',
+  isCA: true,
+  pathLenConstraint: 0,
+  validityDays: 365,
+})
+
+// 3. Generate a PKCS#10 CSR for Let's Encrypt / ACME / internal CA
+const { csrPem, privateKeyPem } = await createCsr({
+  algorithm: 'ECDSA-P384',
+  commonName: 'example.com',
+  organization: 'Example Corp',
+  dnsNames: ['example.com', 'www.example.com'],
+})
+```
+
 ## Self-Signed Development Certificate (Legacy RSA Interop)
 
 ```typescript

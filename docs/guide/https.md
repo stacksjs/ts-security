@@ -7,7 +7,40 @@ description: Complete guide to setting up HTTPS with ts-security
 
 > **Post-Quantum TLS Recommendation:** Terminate TLS 1.3 with hybrid **X25519MLKEM768** key exchange and **ECDSA P-384 (SHA-384)** certificates (scoring 96/100 on post-quantum web readiness today, with the final 4 points reserved for native PQ certificates like Merkle Tree Certificates). See the [Post-Quantum Migration Guide](/guide/post-quantum-migration) for Nginx, Caddy, Cloudflare, Vercel, and OpenSSL 3.5+ examples.
 
-## Creating a Local Development Certificate
+## Quick Start: ECDSA P-384 HTTPS Server + Hardened Security Headers (Recommended)
+
+```typescript
+import {
+  applySecurityHeaders,
+  createSelfSignedCertificate,
+  generateCspNonce,
+} from 'ts-security'
+
+const { certificatePem, privateKeyPem } = await createSelfSignedCertificate({
+  algorithm: 'ECDSA-P384',
+  commonName: 'localhost',
+  dnsNames: ['localhost', '*.localhost'],
+  ipAddresses: ['127.0.0.1', '::1'],
+  validityDays: 90,
+})
+
+Bun.serve({
+  port: 3000,
+  tls: {
+    cert: certificatePem,
+    key: privateKeyPem,
+  },
+  fetch() {
+    const nonce = generateCspNonce()
+    const headers = applySecurityHeaders(new Headers({ 'Content-Type': 'text/html' }), {
+      csp: { nonce, strictDynamic: true },
+    })
+    return new Response(`<script nonce="${nonce}">console.log('secure')</script>`, { headers })
+  },
+})
+```
+
+## Creating a Local Development Certificate (Legacy RSA)
 
 ```typescript
 import { pki, rsa } from 'ts-security'
@@ -79,7 +112,7 @@ Bun.serve({
   },
 })
 
-console.log('Server running at <https://localhost:300>0')
+console.log('Server running at https://localhost:3000')
 ```
 
 ### Using with Node.js
@@ -96,7 +129,7 @@ const server = https.createServer({ cert, key }, (req, res) => {
 })
 
 server.listen(3000, () => {
-  console.log('Server running at <https://localhost:300>0')
+  console.log('Server running at https://localhost:3000')
 })
 ```
 
@@ -254,14 +287,14 @@ import { tls } from 'ts-security'
 // Recommended cipher suites for modern security
 const modernCipherSuites = [
   // TLS 1.3 (preferred)
-  'TLS*AES*256*GCM*SHA384',
-  'TLS*AES*128*GCM*SHA256',
-  'TLS*CHACHA20*POLY1305*SHA256',
+  'TLS_AES_256_GCM_SHA384',
+  'TLS_AES_128_GCM_SHA256',
+  'TLS_CHACHA20_POLY1305_SHA256',
 
   // TLS 1.2 fallback (still secure)
-  'TLS*ECDHE*RSA*WITH*AES*256*GCM*SHA384',
-  'TLS*ECDHE*RSA*WITH*AES*128*GCM*SHA256',
-  'TLS*ECDHE*RSA*WITH*CHACHA20*POLY1305*SHA256',
+  'TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384',
+  'TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384',
+  'TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256',
 ]
 
 const tlsOptions = {
@@ -284,10 +317,10 @@ function createSecureServer(cert: string, key: string) {
 
       // Cipher suite configuration
       ciphers: [
-        'TLS*AES*256*GCM*SHA384',
-        'TLS*AES*128*GCM_SHA256',
+        'TLS_AES_256_GCM_SHA384',
+        'TLS_CHACHA20_POLY1305_SHA256',
+        'ECDHE-ECDSA-AES256-GCM-SHA384',
         'ECDHE-RSA-AES256-GCM-SHA384',
-        'ECDHE-RSA-AES128-GCM-SHA256',
       ].join(':'),
 
       // Enable OCSP stapling if supported

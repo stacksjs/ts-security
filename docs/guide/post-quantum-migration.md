@@ -190,10 +190,13 @@ console.log(report.score, report.status)
 // 96 'post-quantum-ready-interim'
 ```
 
-### 6. Use Crypto-Agile Envelopes & Key Wrapping for Data at Rest
+### 6. Use Crypto-Agile Envelopes, Multi-Recipient PQC, STREAM & Key Wrapping
 
 - Prefer `encryptEnvelope()` / `decryptEnvelope()` (self-describing v2 `AES-256-GCM` envelopes that bind KDF iterations and key IDs into the GCM auth tag) so future iteration or KDF upgrades remain seamlessly decryptable.
+- For group encryption, backups, or key-rotation overlap, use `hybridEncryptMulti()` / `hybridDecryptMulti()` to encrypt the payload once with `AES-256-GCM` and wrap the DEK for multiple `X25519MLKEM768` / `X25519MLKEM1024` recipients via RFC 3394 `AES-256-KW`.
+- For large files and streams, use `encryptStream()` / `decryptStream()` (or `createEncryptTransform()` / `createDecryptTransform()`), implementing the STREAM chunked `AES-256-GCM` construction with per-chunk sequence nonces and final-chunk authentication against reordering or truncation.
 - Use `wrapKey()` / `unwrapKey()` (RFC 3394 `AES-256-KW`) or `wrapKeyGcm()` / `unwrapKeyGcm()` for KMS-style DEK/KEK rotation, and `wipeBytes()` to zero sensitive key buffers after use.
+- Generate NSA-interim `ECDSA-P384` or native post-quantum `ML-DSA-65` / `ML-DSA-87` X.509 v3 certificates and PKCS#10 CSRs directly in TypeScript via `createSelfSignedCertificate()` and `createCsr()`.
 
 ## Migrating Web & TLS Infrastructure Today (96/100 -> 100/100)
 
