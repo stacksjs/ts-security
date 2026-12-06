@@ -7,7 +7,8 @@
  * - CSPRNG passphrase generator & password entropy/strength estimator
  */
 
-import { decryptWithKey, encryptWithKey } from './encrypt'
+import type { EncryptedEnvelope } from './encrypt'
+import { decryptEnvelope, decryptWithKey, encryptEnvelope, encryptWithKey } from './encrypt'
 import { randomInt } from './key'
 
 export interface PasswordStrengthReport {
@@ -298,4 +299,84 @@ export function estimatePasswordStrength(password: string): PasswordStrengthRepo
     length,
     suggestions,
   }
+}
+
+// ---------------------------------------------------------------------------
+// Passphrase-Encrypted Private Key PEM & JSON Secret Storage
+// ---------------------------------------------------------------------------
+
+const ENCRYPTED_PEM_LABEL = 'TS-SECURITY ENCRYPTED PRIVATE KEY'
+
+/**
+ * Encrypt any PKCS#8 private key PEM (ECDSA P-384, ML-DSA, ML-KEM, Ed25519, X25519)
+ * using a v2 authenticated `AES-256-GCM` + `PBKDF2-SHA256` (600,000 iterations) envelope,
+ * wrapped in an ASCII-armored PEM block.
+ */
+export async function encryptPrivateKeyPem(
+  privateKeyPem: string,
+  passphrase: string,
+  options?: { iterations?: number, kid?: string },
+): Promise<string> {
+  if (!privateKeyPem.includes('-----BEGIN')) {
+    throw new Error('Expected a valid PEM-encoded private key')
+  }
+  const envelope = await encryptEnvelope(privateKeyPem, passphrase, {
+    iterations: options?.iterations,
+    kid: options?.kid,
+    additionalData: ENCRYPTED_PEM_LABEL,
+  })
+  const b64 = Buffer.from(JSON.stringify(envelope), 'utf8').toString('base64')
+  const lines = b64.match(/.{1,64}/g) ?? []
+  return `-----BEGIN ${ENCRYPTED_PEM_LABEL}-----\n${lines.join('\n')}\n-----END ${ENCRYPTED_PEM_LABEL}-----\n`
+}
+
+/**
+ * Decrypt a passphrase-protected private key PEM produced by `encryptPrivateKeyPem()`.
+ */
+export async function decryptPrivateKeyPem(
+  encryptedPem: string,
+  passphrase: string,
+): Promise<string> {
+  const beginMarker = `-----BEGIN ${ENCRYPTED_PEM_LABEL}-----`
+  const endMarker = `-----END ${ENCRYPTED_PEM_LABEL}-----`
+  const startIdx = encryptedPem.indexOf(beginMarker)
+  const endIdx = encryptedPem.indexOf(endMarker)
+  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
+    throw new Error(`Invalid encrypted PEM: missing "${ENCRYPTED_PEM_LABEL}" markers`)
+  }
+  const bodyB64 = encryptedPem.slice(startIdx + beginMarker.length, endIdx).replace(/\s+/g, '')
+  const envelope = JSON.parse(Buffer.from(bodyB64, 'base64').toString('utf8')) as EncryptedEnvelope
+  return await decryptEnvelope(envelope, passphrase, {
+    additionalData: ENCRYPTED_PEM_LABEL,
+  })
+}
+
+/**
+ * Encrypt any JSON-serializable secret object (e.g. a `SerializedHybridKemPrivateKey`
+ * or `SerializedHybridSignPrivateKey` bundle) into a v2 authenticated envelope.
+ */
+export async function encryptJsonSecret(
+  value: unknown,
+  passphrase: string,
+  options?: { iterations?: number, kid?: string, additionalData?: string | Uint8Array },
+): Promise<EncryptedEnvelope> {
+  return await encryptEnvelope(JSON.stringify(value), passphrase, {
+    iterations: options?.iterations,
+    kid: options?.kid,
+    additionalData: options?.additionalData ?? 'ts-security:json-secret:v1',
+  })
+}
+
+/**
+ * Decrypt a JSON secret envelope produced by `encryptJsonSecret()`.
+ */
+export async function decryptJsonSecret<T = unknown>(
+  encryptedEnvelope: EncryptedEnvelope,
+  passphrase: string,
+  options?: { additionalData?: string | Uint8Array },
+): Promise<T> {
+  const json = await decryptEnvelope(encryptedEnvelope, passphrase, {
+    additionalData: options?.additionalData ?? 'ts-security:json-secret:v1',
+  })
+  return JSON.parse(json) as T
 }

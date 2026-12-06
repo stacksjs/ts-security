@@ -1,8 +1,30 @@
 import { describe, expect, it } from 'bun:test'
 import { constantTimeEqual, randomBytes } from '../src/key'
 import {
+  exportHybridKemPrivateKey,
+  exportHybridKemPublicKey,
+  exportHybridSignPrivateKey,
+  exportHybridSignPublicKey,
+  exportPrivateKeyPem,
+  generateHybridKemKeyPair,
+  generateHybridSignKeyPair,
+  generateMlDsaKeyPair,
+  hybridDecrypt,
+  hybridEncrypt,
+  hybridSign,
+  hybridVerify,
+  importHybridKemPrivateKey,
+  importHybridKemPublicKey,
+  importHybridSignPrivateKey,
+  importHybridSignPublicKey,
+} from '../src/pqc'
+import {
+  decryptJsonSecret,
+  decryptPrivateKeyPem,
   ed25519Sign,
   ed25519Verify,
+  encryptJsonSecret,
+  encryptPrivateKeyPem,
   estimatePasswordStrength,
   generateEd25519KeyPair,
   generatePassphrase,
@@ -93,5 +115,43 @@ describe('Passphrase generator and strength estimator', () => {
     expect(strong.score).toBe(4)
     expect(strong.label).toBe('very-strong')
     expect(strong.entropyBits).toBeGreaterThan(100)
+  })
+})
+
+describe('Encrypted PEM & Hybrid PQC Key Bundle Storage', () => {
+  it('encrypts and decrypts an ML-DSA-65 PKCS#8 private key PEM with passphrase protection', async () => {
+    const kp = await generateMlDsaKeyPair('ML-DSA-65')
+    const rawPem = await exportPrivateKeyPem(kp.privateKey)
+
+    const encPem = await encryptPrivateKeyPem(rawPem, 'vault-passphrase', { iterations: 100_000 })
+    expect(encPem).toContain('-----BEGIN TS-SECURITY ENCRYPTED PRIVATE KEY-----')
+    expect(encPem).not.toContain('-----BEGIN PRIVATE KEY-----')
+
+    const decPem = await decryptPrivateKeyPem(encPem, 'vault-passphrase')
+    expect(decPem).toBe(rawPem)
+
+    await expect(decryptPrivateKeyPem(encPem, 'wrong-passphrase')).rejects.toThrow()
+  })
+
+  it('round-trips Hybrid KEM and Hybrid Sign keypairs through encrypted JSON secret bundles', async () => {
+    const kemKp = await generateHybridKemKeyPair('ML-KEM-768')
+    const pubBundle = await exportHybridKemPublicKey(kemKp.publicKey)
+    const privBundle = await exportHybridKemPrivateKey(kemKp.privateKey)
+
+    const sealedPriv = await encryptJsonSecret(privBundle, 'kem-pass', { iterations: 100_000 })
+    const restoredPub = await importHybridKemPublicKey(pubBundle)
+    const restoredPriv = await importHybridKemPrivateKey(
+      await decryptJsonSecret(sealedPriv, 'kem-pass'),
+    )
+
+    const ct = await hybridEncrypt('persisted hybrid kem payload', restoredPub)
+    const pt = await hybridDecrypt(ct, restoredPriv)
+    expect(new TextDecoder().decode(pt)).toBe('persisted hybrid kem payload')
+
+    const signKp = await generateHybridSignKeyPair('ML-DSA-65')
+    const signPub = await importHybridSignPublicKey(await exportHybridSignPublicKey(signKp.publicKey))
+    const signPriv = await importHybridSignPrivateKey(await exportHybridSignPrivateKey(signKp.privateKey))
+    const sig = await hybridSign('persisted hybrid sig', signPriv)
+    expect(await hybridVerify('persisted hybrid sig', sig, signPub)).toBe(true)
   })
 })

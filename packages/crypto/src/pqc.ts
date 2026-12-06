@@ -113,6 +113,39 @@ export interface HybridSignature {
   postQuantum: Uint8Array
 }
 
+export interface SerializedHybridKemPublicKey {
+  version: 1
+  algorithm: 'X25519MLKEM768' | 'X25519MLKEM1024'
+  mlKemVariant: MlKemVariant
+  x25519Pem: string
+  mlKemPem: string
+}
+
+export interface SerializedHybridKemPrivateKey {
+  version: 1
+  algorithm: 'X25519MLKEM768' | 'X25519MLKEM1024'
+  mlKemVariant: MlKemVariant
+  x25519PrivatePem: string
+  x25519PublicPem: string
+  mlKemPrivatePem: string
+}
+
+export interface SerializedHybridSignPublicKey {
+  version: 1
+  algorithm: 'ECDSA-P384+ML-DSA-44' | 'ECDSA-P384+ML-DSA-65' | 'ECDSA-P384+ML-DSA-87'
+  mlDsaVariant: MlDsaVariant
+  p384Pem: string
+  mlDsaPem: string
+}
+
+export interface SerializedHybridSignPrivateKey {
+  version: 1
+  algorithm: 'ECDSA-P384+ML-DSA-44' | 'ECDSA-P384+ML-DSA-65' | 'ECDSA-P384+ML-DSA-87'
+  mlDsaVariant: MlDsaVariant
+  p384PrivatePem: string
+  mlDsaPrivatePem: string
+}
+
 export interface QuantumReadinessInput {
   /** TLS 1.3 key exchange group (e.g. 'X25519MLKEM768', 'ML-KEM-1024', 'X25519', 'RSA'). */
   tlsKeyExchange?: 'X25519MLKEM768' | 'X25519MLKEM1024' | 'ML-KEM-768' | 'ML-KEM-1024' | 'X25519' | 'P-384' | 'P-256' | 'RSA'
@@ -853,6 +886,173 @@ export async function importPrivateKeyPem(
     true,
     usages,
   ) as CryptoKey
+}
+
+/**
+ * Serialize a `HybridKemPublicKey` (`X25519MLKEM768` / `X25519MLKEM1024`) to a
+ * JSON-friendly PEM bundle for sharing or storage.
+ */
+export async function exportHybridKemPublicKey(
+  key: HybridKemPublicKey,
+): Promise<SerializedHybridKemPublicKey> {
+  const [x25519Pem, mlKemPem] = await Promise.all([
+    exportPublicKeyPem(key.x25519),
+    exportPublicKeyPem(key.mlKem),
+  ])
+  return {
+    version: 1,
+    algorithm: key.algorithm,
+    mlKemVariant: key.mlKemVariant,
+    x25519Pem,
+    mlKemPem,
+  }
+}
+
+/**
+ * Restore a `HybridKemPublicKey` from a serialized bundle.
+ */
+export async function importHybridKemPublicKey(
+  bundle: SerializedHybridKemPublicKey,
+): Promise<HybridKemPublicKey> {
+  if (bundle.version !== 1) {
+    throw new Error(`Unsupported hybrid KEM public key bundle version: ${String(bundle.version)}`)
+  }
+  const [x25519, mlKem] = await Promise.all([
+    importPublicKeyPem(bundle.x25519Pem, 'X25519'),
+    importPublicKeyPem(bundle.mlKemPem, bundle.mlKemVariant),
+  ])
+  return {
+    algorithm: bundle.algorithm,
+    mlKemVariant: bundle.mlKemVariant,
+    x25519,
+    mlKem,
+  }
+}
+
+/**
+ * Serialize a `HybridKemPrivateKey` to a JSON-friendly PEM bundle.
+ * Always encrypt the output with `encryptJsonSecret()` before persisting to disk.
+ */
+export async function exportHybridKemPrivateKey(
+  key: HybridKemPrivateKey,
+): Promise<SerializedHybridKemPrivateKey> {
+  const [x25519PrivatePem, x25519PublicPem, mlKemPrivatePem] = await Promise.all([
+    exportPrivateKeyPem(key.x25519),
+    exportPublicKeyPem(key.x25519Public),
+    exportPrivateKeyPem(key.mlKem),
+  ])
+  return {
+    version: 1,
+    algorithm: key.algorithm,
+    mlKemVariant: key.mlKemVariant,
+    x25519PrivatePem,
+    x25519PublicPem,
+    mlKemPrivatePem,
+  }
+}
+
+/**
+ * Restore a `HybridKemPrivateKey` from a serialized bundle.
+ */
+export async function importHybridKemPrivateKey(
+  bundle: SerializedHybridKemPrivateKey,
+): Promise<HybridKemPrivateKey> {
+  if (bundle.version !== 1) {
+    throw new Error(`Unsupported hybrid KEM private key bundle version: ${String(bundle.version)}`)
+  }
+  const [x25519, x25519Public, mlKem] = await Promise.all([
+    importPrivateKeyPem(bundle.x25519PrivatePem, 'X25519'),
+    importPublicKeyPem(bundle.x25519PublicPem, 'X25519'),
+    importPrivateKeyPem(bundle.mlKemPrivatePem, bundle.mlKemVariant),
+  ])
+  return {
+    algorithm: bundle.algorithm,
+    mlKemVariant: bundle.mlKemVariant,
+    x25519,
+    x25519Public,
+    mlKem,
+  }
+}
+
+/**
+ * Serialize a `HybridSignPublicKey` (`ECDSA-P384 + ML-DSA`) to a JSON-friendly PEM bundle.
+ */
+export async function exportHybridSignPublicKey(
+  key: HybridSignPublicKey,
+): Promise<SerializedHybridSignPublicKey> {
+  const [p384Pem, mlDsaPem] = await Promise.all([
+    exportPublicKeyPem(key.p384),
+    exportPublicKeyPem(key.mlDsa),
+  ])
+  return {
+    version: 1,
+    algorithm: key.algorithm,
+    mlDsaVariant: key.mlDsaVariant,
+    p384Pem,
+    mlDsaPem,
+  }
+}
+
+/**
+ * Restore a `HybridSignPublicKey` from a serialized bundle.
+ */
+export async function importHybridSignPublicKey(
+  bundle: SerializedHybridSignPublicKey,
+): Promise<HybridSignPublicKey> {
+  if (bundle.version !== 1) {
+    throw new Error(`Unsupported hybrid Sign public key bundle version: ${String(bundle.version)}`)
+  }
+  const [p384, mlDsa] = await Promise.all([
+    importPublicKeyPem(bundle.p384Pem, 'ECDSA-P384'),
+    importPublicKeyPem(bundle.mlDsaPem, bundle.mlDsaVariant),
+  ])
+  return {
+    algorithm: bundle.algorithm,
+    mlDsaVariant: bundle.mlDsaVariant,
+    p384,
+    mlDsa,
+  }
+}
+
+/**
+ * Serialize a `HybridSignPrivateKey` to a JSON-friendly PEM bundle.
+ * Always encrypt the output with `encryptJsonSecret()` before persisting to disk.
+ */
+export async function exportHybridSignPrivateKey(
+  key: HybridSignPrivateKey,
+): Promise<SerializedHybridSignPrivateKey> {
+  const [p384PrivatePem, mlDsaPrivatePem] = await Promise.all([
+    exportPrivateKeyPem(key.p384),
+    exportPrivateKeyPem(key.mlDsa),
+  ])
+  return {
+    version: 1,
+    algorithm: key.algorithm,
+    mlDsaVariant: key.mlDsaVariant,
+    p384PrivatePem,
+    mlDsaPrivatePem,
+  }
+}
+
+/**
+ * Restore a `HybridSignPrivateKey` from a serialized bundle.
+ */
+export async function importHybridSignPrivateKey(
+  bundle: SerializedHybridSignPrivateKey,
+): Promise<HybridSignPrivateKey> {
+  if (bundle.version !== 1) {
+    throw new Error(`Unsupported hybrid Sign private key bundle version: ${String(bundle.version)}`)
+  }
+  const [p384, mlDsa] = await Promise.all([
+    importPrivateKeyPem(bundle.p384PrivatePem, 'ECDSA-P384'),
+    importPrivateKeyPem(bundle.mlDsaPrivatePem, bundle.mlDsaVariant),
+  ])
+  return {
+    algorithm: bundle.algorithm,
+    mlDsaVariant: bundle.mlDsaVariant,
+    p384,
+    mlDsa,
+  }
 }
 
 // ---------------------------------------------------------------------------
