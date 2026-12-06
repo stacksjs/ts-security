@@ -100,12 +100,18 @@ function xorBytes(a: string, b: string, length: number): string {
  * This method does not perform RSA encryption, it only encodes the message
  * using RSAES-OAEP.
  *
+ * @deprecated QUANTUM & LEGACY HASH NOTICE:
+ * RSA is vulnerable to Shor's algorithm (Harvest-Now, Decrypt-Later). For new
+ * systems, migrate to `hybridEncrypt` / `hybridDecrypt` (`X25519MLKEM768` +
+ * `AES-256-GCM`). When RSA-OAEP is required for legacy interoperability, pass
+ * `{ md: sha256.create() }` rather than relying on the RFC 3447 SHA-1 default.
+ *
  * @param key the RSA key to use.
  * @param message the message to encode.
  * @param options the options to use:
  *          label an optional label to use.
  *          seed the seed to use.
- *          md the message digest object to use, undefined for SHA-1.
+ *          md the message digest object to use, undefined for SHA-1 (legacy default).
  *          mgf1 optional mgf1 parameters:
  *            md the message digest object to use for MGF1.
  *
@@ -284,18 +290,24 @@ export function decode_rsa_oaep(key: RSAKey, em: string, options: PKCS1Options |
     error |= lHash.charCodeAt(i) ^ lHashPrime.charCodeAt(i)
   }
 
-  // "constant time" find the 0x1 byte separating the padding (zeros) from the message
+  // Constant-time validation of PS || 0x01 || M:
+  // Every byte in PS must be 0x00, terminated by a single 0x01 separator.
   let in_ps = 1
   let index = md.digestLength
   for (let j = md.digestLength; j < db.length; j++) {
-    const code = db.charCodeAt(j)
-    const is_0 = (code & 0x1) ^ 0x1
-    error |= in_ps & (code & 0xFFFE)
-    in_ps = in_ps & is_0
-    index += in_ps
+    const code = db.charCodeAt(j) & 0xFF
+    const isZero = ((code | -code) >>> 31) ^ 1
+    const isOne = (((code ^ 1) | -(code ^ 1)) >>> 31) ^ 1
+    const badByte = (isZero | isOne) ^ 1
+    error |= in_ps & badByte
+    index += in_ps & isZero
+    in_ps &= isZero
   }
 
-  if (error || db.charCodeAt(index) !== 0x1) {
+  // Reject if no 0x01 separator was ever encountered (in_ps remains 1)
+  error |= in_ps
+
+  if (error || index >= db.length || db.charCodeAt(index) !== 0x1) {
     throw new Error('Invalid RSAES-OAEP padding.')
   }
 
