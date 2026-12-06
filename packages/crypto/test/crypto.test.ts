@@ -2,8 +2,10 @@ import { describe, expect, it } from 'bun:test'
 import {
   DEFAULT_PBKDF2_ITERATIONS,
   decrypt,
+  decryptEnvelope,
   decryptWithKey,
   encrypt,
+  encryptEnvelope,
   encryptWithKey,
   hkdf,
 } from '../src/encrypt'
@@ -96,6 +98,25 @@ describe('AES-GCM encrypt/decrypt', () => {
     expect(k1.length).toBe(32)
     expect(constantTimeEqual(k1, k2)).toBe(true)
     expect(constantTimeEqual(k1, k3)).toBe(false)
+  })
+
+  it('encrypts/decrypts self-describing v2 envelopes and authenticates header metadata', async () => {
+    const env = await encryptEnvelope('crypto-agile secret', 'passphrase', {
+      iterations: 200_000,
+      kid: 'kek-2026',
+      additionalData: 'doc:99',
+    })
+    expect(env.v).toBe(2)
+    expect(env.alg).toBe('AES-256-GCM')
+    expect(env.iter).toBe(200_000)
+    expect(env.kid).toBe('kek-2026')
+
+    expect(await decryptEnvelope(env, 'passphrase', { additionalData: 'doc:99' })).toBe('crypto-agile secret')
+
+    // Tampering with authenticated header (kid or iter) must fail
+    await expect(decryptEnvelope({ ...env, kid: 'kek-evil' }, 'passphrase', { additionalData: 'doc:99' })).rejects.toThrow()
+    // DoS iteration count > 5,000,000 must be rejected before running PBKDF2
+    await expect(decryptEnvelope({ ...env, iter: 99_999_999 }, 'passphrase')).rejects.toThrow(RangeError)
   })
 })
 

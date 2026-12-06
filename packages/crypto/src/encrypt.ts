@@ -75,6 +75,31 @@ export interface EncryptResult {
   algorithm: string
 }
 
+export interface EncryptedEnvelope {
+  v: 2
+  alg: 'AES-256-GCM'
+  kdf: 'PBKDF2-SHA256'
+  iter: number
+  kid?: string
+  salt: string
+  iv: string
+  ct: string
+}
+
+export interface EnvelopeEncryptOptions {
+  /** PBKDF2-HMAC-SHA256 iterations (default: 600,000; bounds: 100,000..5,000,000). */
+  iterations?: number
+  /** Optional key ID (`kid`) bound to the GCM authentication tag. */
+  kid?: string
+  /** Optional Additional Authenticated Data (AAD). */
+  additionalData?: string | Uint8Array
+}
+
+export interface EnvelopeDecryptOptions {
+  /** Must match the AAD passed to `encryptEnvelope()`, if any. */
+  additionalData?: string | Uint8Array
+}
+
 /** AES-GCM standard nonce length in bytes (96 bits). */
 const GCM_IV_LENGTH = 12
 /** PBKDF2 salt length in bytes (128 bits). */
@@ -85,6 +110,8 @@ const GCM_TAG_LENGTH = 16
 export const DEFAULT_PBKDF2_ITERATIONS = 600_000
 /** Minimum allowed PBKDF2 iteration count (also matches legacy ciphertexts). */
 export const MIN_PBKDF2_ITERATIONS = 100_000
+/** Maximum allowed PBKDF2 iteration count to prevent CPU DoS on untrusted envelopes. */
+export const MAX_PBKDF2_ITERATIONS = 5_000_000
 
 function toUint8Array(data: string | Uint8Array): Uint8Array {
   return typeof data === 'string' ? new TextEncoder().encode(data) : data
@@ -352,6 +379,87 @@ export async function decryptWithKey(
 
   const decrypted = await crypto.subtle.decrypt(gcmParams, cryptoKey, ciphertext)
   return new Uint8Array(decrypted)
+}
+
+/**
+ * Encrypt into a crypto-agile, self-describing v2 envelope (`AES-256-GCM` +
+ * `PBKDF2-SHA256`) that authenticates its own KDF/algorithm/kid metadata via AAD
+ * so future iteration or algorithm upgrades remain seamlessly decryptable.
+ */
+export async function encryptEnvelope(
+  message: string,
+  passphrase: string,
+  options?: EnvelopeEncryptOptions,
+): Promise<EncryptedEnvelope> {
+  const iter = options?.iterations ?? DEFAULT_PBKDF2_ITERATIONS
+  if (!Number.isInteger(iter) || iter < MIN_PBKDF2_ITERATIONS || iter > MAX_PBKDF2_ITERATIONS) {
+    throw new RangeError(`PBKDF2 iterations must be an integer between ${MIN_PBKDF2_ITERATIONS} and ${MAX_PBKDF2_ITERATIONS}`)
+  }
+
+  const salt = crypto.getRandomValues(new Uint8Array(SALT_LENGTH))
+  const iv = crypto.getRandomValues(new Uint8Array(GCM_IV_LENGTH))
+  const key = await deriveKey(passphrase, salt, 256, iter)
+
+  const headerAad = new TextEncoder().encode(`v2|AES-256-GCM|PBKDF2-SHA256|${iter}|${options?.kid ?? ''}|`)
+  const extraAad = options?.additionalData !== undefined ? toUint8Array(options.additionalData) : new Uint8Array(0)
+  const aad = new Uint8Array(headerAad.length + extraAad.length)
+  aad.set(headerAad, 0)
+  aad.set(extraAad, headerAad.length)
+
+  const encrypted = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource, additionalData: aad as BufferSource },
+    key,
+    new TextEncoder().encode(message),
+  )
+
+  return {
+    v: 2,
+    alg: 'AES-256-GCM',
+    kdf: 'PBKDF2-SHA256',
+    iter,
+    ...(options?.kid ? { kid: options.kid } : {}),
+    salt: Buffer.from(salt).toString('base64'),
+    iv: Buffer.from(iv).toString('base64'),
+    ct: Buffer.from(encrypted).toString('base64'),
+  }
+}
+
+/**
+ * Decrypt a self-describing v2 envelope produced by `encryptEnvelope()`.
+ * Rejects tampered header parameters (iterations/alg/kid) and DoS iteration counts.
+ */
+export async function decryptEnvelope(
+  envelope: EncryptedEnvelope,
+  passphrase: string,
+  options?: EnvelopeDecryptOptions,
+): Promise<string> {
+  if (envelope.v !== 2 || envelope.alg !== 'AES-256-GCM' || envelope.kdf !== 'PBKDF2-SHA256') {
+    throw new Error('Unsupported or invalid encrypted envelope metadata')
+  }
+  if (!Number.isInteger(envelope.iter) || envelope.iter < MIN_PBKDF2_ITERATIONS || envelope.iter > MAX_PBKDF2_ITERATIONS) {
+    throw new RangeError(`Envelope PBKDF2 iterations must be between ${MIN_PBKDF2_ITERATIONS} and ${MAX_PBKDF2_ITERATIONS}`)
+  }
+
+  const salt = new Uint8Array(Buffer.from(envelope.salt, 'base64'))
+  const iv = new Uint8Array(Buffer.from(envelope.iv, 'base64'))
+  const ct = new Uint8Array(Buffer.from(envelope.ct, 'base64'))
+  if (salt.length !== SALT_LENGTH || iv.length !== GCM_IV_LENGTH || ct.length < GCM_TAG_LENGTH) {
+    throw new Error('Malformed encrypted envelope')
+  }
+
+  const key = await deriveKey(passphrase, salt, 256, envelope.iter)
+  const headerAad = new TextEncoder().encode(`v2|AES-256-GCM|PBKDF2-SHA256|${envelope.iter}|${envelope.kid ?? ''}|`)
+  const extraAad = options?.additionalData !== undefined ? toUint8Array(options.additionalData) : new Uint8Array(0)
+  const aad = new Uint8Array(headerAad.length + extraAad.length)
+  aad.set(headerAad, 0)
+  aad.set(extraAad, headerAad.length)
+
+  const decrypted = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource, additionalData: aad as BufferSource },
+    key,
+    ct as BufferSource,
+  )
+  return new TextDecoder().decode(decrypted)
 }
 
 /**
