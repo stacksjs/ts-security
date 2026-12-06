@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { createBuffer, getBytesSync, prng_aes, random, spawnPrng, timingSafeEqual } from '../src'
+import { createBuffer, decodeUtf8, encodeUtf8, getBytesSync, prng_aes, random, spawnPrng, timingSafeEqual } from '../src'
 
 describe('ByteStringBuffer.fillWithByte', () => {
   it('appends exact fill bytes without duplicating existing buffer contents', () => {
@@ -75,5 +75,32 @@ describe('timingSafeEqual', () => {
     expect(timingSafeEqual('short', 'longer')).toBe(false)
     expect(timingSafeEqual(new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 4]))).toBe(false)
     expect(timingSafeEqual(new Uint8Array([1, 2]), new Uint8Array([1, 2, 3]))).toBe(false)
+  })
+})
+
+describe('UTF-8 encoding / decoding (TextEncoder / TextDecoder)', () => {
+  it('round-trips ASCII, multi-byte Unicode, CJK, and 4-byte emoji via encodeUtf8/decodeUtf8 and putString', () => {
+    const samples = [
+      '',
+      'hello world',
+      'café naïve résumé',
+      '日本語テスト',
+      'post-quantum 🔐🛡️🚀',
+    ]
+
+    for (const s of samples) {
+      const encoded = encodeUtf8(s)
+      expect(decodeUtf8(encoded)).toBe(s)
+
+      const buf = createBuffer()
+      buf.putString(s)
+      expect(buf.bytes()).toBe(encoded)
+      expect(decodeUtf8(buf.bytes())).toBe(s)
+    }
+  })
+
+  it('throws on invalid UTF-8 byte sequences in decodeUtf8', () => {
+    expect(() => decodeUtf8('\xFF\xFE')).toThrow()
+    expect(() => decodeUtf8('\xC3\x28')).toThrow()
   })
 })

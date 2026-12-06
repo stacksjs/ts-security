@@ -126,8 +126,16 @@ export function fillString(char: string, count: number): string {
   return s
 }
 
+const utf8Encoder = new TextEncoder()
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
+
 export function encodeUtf8(str: string): string {
-  return unescape(encodeURIComponent(str))
+  const bytes = utf8Encoder.encode(str)
+  let out = ''
+  for (let i = 0; i < bytes.length; i++) {
+    out += String.fromCharCode(bytes[i])
+  }
+  return out
 }
 
 function _checkBitsParam(n: number): void {
@@ -231,7 +239,11 @@ export function bytesToHex(bytes: string): string {
  * @return the string of characters.
  */
 export function decodeUtf8(bytes: string): string {
-  return decodeURIComponent(escape(bytes))
+  const raw = new Uint8Array(bytes.length)
+  for (let i = 0; i < bytes.length; i++) {
+    raw[i] = bytes.charCodeAt(i) & 0xFF
+  }
+  return utf8Decoder.decode(raw)
 }
 
 /**

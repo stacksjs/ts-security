@@ -102,7 +102,12 @@ export function createBuffer(b?: string | ArrayBuffer | Uint8Array): ByteStringB
     },
 
     putString(str: string): ByteStringBuffer {
-      return this.putBytes(unescape(encodeURIComponent(str)));
+      const bytes = new TextEncoder().encode(str)
+      let out = ''
+      for (let i = 0; i < bytes.length; i++) {
+        out += String.fromCharCode(bytes[i])
+      }
+      return this.putBytes(out)
     },
 
     putInt16(i: number): ByteStringBuffer {
