@@ -80,8 +80,14 @@ export function encode(msg: PEMMessage, options: PEMEncodeOptions = {}): string 
   return rval
 }
 
+const BEGIN_PREFIX = '-----BEGIN '
+const MARKER_SUFFIX = '-----'
+const VALID_LABEL = /^[A-Z0-9- ]+$/
+const VALID_BASE64_BODY = /^[A-Za-z0-9+/=\s]+$/
+
 /**
- * Decodes (deserializes) all PEM messages found in the given string.
+ * Decodes (deserializes) all PEM messages found in the given string using
+ * linear-time boundary scanning (immune to regex backtracking ReDoS).
  *
  * @param str the PEM-formatted string to decode.
  *
@@ -89,17 +95,68 @@ export function encode(msg: PEMMessage, options: PEMEncodeOptions = {}): string 
  */
 export function decode(str: string): PEMMessage[] {
   const rval: PEMMessage[] = []
-
-  // split string into PEM messages (be lenient w/EOF on BEGIN line)
-  const rMessage = /\s*-----BEGIN ([A-Z0-9- ]+)-----\r?\n?([\x21-\x7E\s]+?\r?\n\r?\n)?([:A-Za-z0-9+/=\s]+)-----END \1-----/g
-  const rHeader = /([\x21-\x7E]+):\s*([\x21-\x7E\s]+)/
+  const rHeader = /^([\x21-\x7E]+):\s*([\x21-\x7E\s]+)$/
   const rCRLF = /\r?\n/
-  let match: RegExpExecArray | null
 
-  while ((match = rMessage.exec(str)) !== null) {
+  let cursor = 0
+  while (cursor < str.length) {
+    const beginStart = str.indexOf(BEGIN_PREFIX, cursor)
+    if (beginStart === -1) {
+      break
+    }
+
+    const labelStart = beginStart + BEGIN_PREFIX.length
+    const beginEnd = str.indexOf(MARKER_SUFFIX, labelStart)
+    if (beginEnd === -1) {
+      break
+    }
+
+    const rawType = str.slice(labelStart, beginEnd)
+    if (!VALID_LABEL.test(rawType)) {
+      cursor = beginEnd + MARKER_SUFFIX.length
+      continue
+    }
+
+    const endMarker = `-----END ${rawType}-----`
+    const contentStart = beginEnd + MARKER_SUFFIX.length
+    const endIdx = str.indexOf(endMarker, contentStart)
+    if (endIdx === -1) {
+      cursor = contentStart
+      continue
+    }
+
+    // Advance cursor past this PEM block
+    cursor = endIdx + endMarker.length
+
+    let inner = str.slice(contentStart, endIdx)
+    // Strip optional leading line ending after BEGIN marker
+    if (inner.startsWith('\r\n')) {
+      inner = inner.slice(2)
+    }
+    else if (inner.startsWith('\n')) {
+      inner = inner.slice(1)
+    }
+
+    // Split optional RFC 1421 headers from base64 body at first blank line
+    let headerSection: string | null = null
+    let bodySection = inner
+    const blankLineMatch = /\r?\n\r?\n/.exec(inner)
+    if (blankLineMatch) {
+      const candidateHeaders = inner.slice(0, blankLineMatch.index)
+      if (candidateHeaders.includes(':')) {
+        headerSection = candidateHeaders
+        bodySection = inner.slice(blankLineMatch.index + blankLineMatch[0].length)
+      }
+    }
+
+    // Strictly validate base64 body characters (reject colons or non-base64 junk)
+    if (!bodySection.trim() || !VALID_BASE64_BODY.test(bodySection)) {
+      throw new Error('Invalid PEM formatted message.')
+    }
+
     // accept "NEW CERTIFICATE REQUEST" as "CERTIFICATE REQUEST"
     // https://datatracker.ietf.org/doc/html/rfc7468#section-7
-    let type = match[1]
+    let type = rawType
     if (type === 'NEW CERTIFICATE REQUEST') {
       type = 'CERTIFICATE REQUEST'
     }
@@ -110,17 +167,16 @@ export function decode(str: string): PEMMessage[] {
       contentDomain: null,
       dekInfo: null,
       headers: [],
-      body: decode64(match[3]) as unknown as Uint8Array,
+      body: decode64(bodySection) as unknown as Uint8Array,
     }
     rval.push(msg)
 
-    // no headers
-    if (!match[2]) {
+    if (!headerSection) {
       continue
     }
 
     // parse headers
-    const lines = match[2].split(rCRLF)
+    const lines = headerSection.split(rCRLF)
     let li = 0
     let headerMatch: RegExpExecArray | null
 
