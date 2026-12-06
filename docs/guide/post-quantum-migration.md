@@ -195,8 +195,9 @@ console.log(report.score, report.status)
 - Prefer `encryptEnvelope()` / `decryptEnvelope()` (self-describing v2 `AES-256-GCM` envelopes that bind KDF iterations and key IDs into the GCM auth tag) so future iteration or KDF upgrades remain seamlessly decryptable.
 - For group encryption, backups, or key-rotation overlap, use `hybridEncryptMulti()` / `hybridDecryptMulti()` to encrypt the payload once with `AES-256-GCM` and wrap the DEK for multiple `X25519MLKEM768` / `X25519MLKEM1024` recipients via RFC 3394 `AES-256-KW`.
 - For large files and streams, use `encryptStream()` / `decryptStream()` (or `createEncryptTransform()` / `createDecryptTransform()`), implementing the STREAM chunked `AES-256-GCM` construction with per-chunk sequence nonces and final-chunk authentication against reordering or truncation.
-- Use `wrapKey()` / `unwrapKey()` (RFC 3394 `AES-256-KW`) or `wrapKeyGcm()` / `unwrapKeyGcm()` for KMS-style DEK/KEK rotation, and `wipeBytes()` to zero sensitive key buffers after use.
-- Generate NSA-interim `ECDSA-P384` or native post-quantum `ML-DSA-65` / `ML-DSA-87` X.509 v3 certificates and PKCS#10 CSRs directly in TypeScript via `createSelfSignedCertificate()` and `createCsr()`.
+- Use `wrapKey()` / `unwrapKey()` (RFC 3394 `AES-256-KW`) or `wrapKeyGcm()` / `unwrapKeyGcm()` for KMS-style DEK/KEK rotation, `encryptPrivateKeyPem()` / `encryptJsonSecret()` for passphrase-protected key storage at rest, `splitSecret()` / `combineShares()` (constant-time Shamir Secret Sharing over GF(2^8)) for unconditionally quantum-safe threshold key recovery, and `wipeBytes()` to zero sensitive key buffers after use.
+- Generate and verify NSA-interim `ECDSA-P384` or native post-quantum `ML-DSA-65` / `ML-DSA-87` X.509 v3 self-signed certificates, CA-issued chains, and PKCS#10 CSRs directly in TypeScript via `createSelfSignedCertificate()`, `issueCertificate()`, `verifyCertificateChain()`, `createCsr()`, and `verifyCsrSignature()`.
+- Build and verify RFC 9162 domain-separated `SHA-384` Merkle trees & inclusion proofs via `buildMerkleTree()`, `getMerkleProof()`, and `verifyMerkleProof()` (hash-based post-quantum transparency foundation behind Merkle Tree Certificates).
 
 ## Migrating Web & TLS Infrastructure Today (96/100 -> 100/100)
 

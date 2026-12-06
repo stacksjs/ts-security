@@ -18,7 +18,7 @@ import {
 
 const { certificatePem, privateKeyPem } = await createSelfSignedCertificate({
   algorithm: 'ECDSA-P384',
-  commonName: 'localhost',
+  subject: { commonName: 'localhost' },
   dnsNames: ['localhost', '*.localhost'],
   ipAddresses: ['127.0.0.1', '::1'],
   validityDays: 90,

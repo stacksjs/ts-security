@@ -18,16 +18,19 @@
   - `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87` digital signatures _(FIPS 204)_
   - Algorithm-pinned post-quantum signed tokens (`signToken` / `verifyToken` supporting `ML-DSA`, `ES384`, `EdDSA`, and hybrid dual signatures)
   - NSA interim guidance `ECDSA P-384` + `SHA-384` and hybrid dual signatures (`ECDSA-P384 + ML-DSA`)
-  - Native X.509 v3 certificate & PKCS#10 CSR generation (`createSelfSignedCertificate`, `createCsr`, `verifyCertificateSignature`) for `ECDSA-P384`, `ML-DSA-65`, `ML-DSA-87`, and `Ed25519`
+  - Native X.509 v3 certificate, CA-signed chain & PKCS#10 CSR generation and verification (`createSelfSignedCertificate`, `issueCertificate`, `verifyCertificateChain`, `createCsr`, `verifyCsrSignature`) for `ECDSA-P384`, `ML-DSA-65`, `ML-DSA-87`, and `Ed25519`
+  - Hybrid PQC key bundle serialization (`exportHybridKemPrivateKey` / `importHybridKemPrivateKey`, `exportHybridSignPrivateKey`) and passphrase-encrypted PEM/JSON secret storage (`encryptPrivateKeyPem`, `encryptJsonSecret`)
+  - RFC 9162 domain-separated `SHA-384` Merkle trees & inclusion proofs (`buildMerkleTree`, `getMerkleProof`, `verifyMerkleProof`) and unconditionally quantum-safe Shamir Secret Sharing over GF(2^8) (`splitSecret`, `combineShares`)
   - X.509 certificate & SPKI quantum-readiness inspection (`inspectCertificate`, `inspectPublicKeyPem`, `assessQuantumReadiness`)
   - Full NIST PQC OID registry (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `secp384r1`, `X25519`, `AES-GCM`, `SHA-3`)
 
 - 🔒 **Cryptographic Primitives, Streaming & App Security**
   - Authenticated `AES-256-GCM` encryption with AAD, versioned crypto-agile envelopes (`encryptEnvelope` / `decryptEnvelope`), STREAM chunked encryption (`encryptStream` / `createEncryptTransform`), `HKDF-SHA-384`, and OWASP PBKDF2 defaults (600,000 iterations)
   - RFC 3394 `AES-256-KW` & `AES-256-GCM` key wrapping (`wrapKey` / `unwrapKey`), secret zeroization (`wipeBytes`), and high-entropy passphrase utilities
+  - Authenticated encrypted session sealing with key rotation (`sealSession` / `unsealSession`), RFC 6265bis hardened cookie serialization (`serializeSecureCookie`), structured prefixed API keys with CRC-32 checksums (`generateApiKey`, `isValidApiKeyFormat`, `verifyApiKey`), and log secret redaction (`redactSecret`)
   - RFC 6238 TOTP / RFC 4226 HOTP (with `otpauth://` URIs), replay-protected HMAC-SHA256 webhooks (`signWebhook` / `verifyWebhook`), CSRF protection, and OWASP HTTP security headers + CSP Level 3 nonces (`createSecurityHeaders`, `generateCspNonce`)
   - SHA-2 _(SHA-256, SHA-384, SHA-512)_, SHA-3 _(SHA3-256/384/512)_, BLAKE2b, and constant-time HMAC verification
-  - Argon2id default password hashing (with bcrypt support), native `Ed25519` / `X25519`, and legacy RSA _(deprecated for new systems; see Post-Quantum Migration Guide)_
+  - Argon2id default password hashing with `needsRehash()` upgrade detection and timing-safe `verifyPasswordSafe()` (plus bcrypt support), native `Ed25519` / `X25519`, and legacy RSA _(deprecated for new systems; see Post-Quantum Migration Guide)_
 
 - 🛡️ **Secure Random Number Generation**
   - Fortuna CSPRNG implementation

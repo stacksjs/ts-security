@@ -9,46 +9,60 @@ description: Comprehensive guide to managing SSL/TLS certificates with ts-securi
 
 ## Modern X.509 v3 Certificates & CSRs (ECDSA P-384 & Native ML-DSA)
 
-Use `createSelfSignedCertificate()`, `createCsr()`, and `verifyCertificateSignature()` to generate standards-compliant X.509 v3 certificates and PKCS#10 CSRs backed by native WebCrypto — verified compatible with OpenSSL 3.5+:
+Use `createSelfSignedCertificate()`, `issueCertificate()`, `createCsr()`, `verifyCsrSignature()`, `verifyCertificateSignature()`, and `verifyCertificateChain()` to build and validate standards-compliant X.509 v3 PKIs backed by native WebCrypto — verified compatible with OpenSSL 3.5+:
 
 ```typescript
 import {
   createCsr,
   createSelfSignedCertificate,
   inspectCertificate,
+  issueCertificate,
+  verifyCertificateChain,
   verifyCertificateSignature,
+  verifyCsrSignature,
 } from 'ts-security'
 
 // 1. Interim NSA-aligned TLS certificate (ECDSA P-384 + SHA-384)
 const p384 = await createSelfSignedCertificate({
   algorithm: 'ECDSA-P384',
-  commonName: 'localhost',
-  organization: 'My App',
+  subject: { commonName: 'localhost', organization: 'My App' },
   dnsNames: ['localhost', '*.localhost'],
   ipAddresses: ['127.0.0.1', '::1'],
   validityDays: 90,
 })
 
-const verified = await verifyCertificateSignature(p384.certificatePem, p384.publicKey)
-const audit = inspectCertificate(p384.certificatePem)
-// audit.quantumSafe === false, audit.risk === 'info' (NSA interim P-384)
+const verified = await verifyCertificateSignature(p384.certificatePem, p384.publicKeyPem)
+const audit = await inspectCertificate(p384.certificatePem)
+// audit.quantumRisk === 'nsa-interim-p384'
 
-// 2. Native post-quantum X.509 v3 certificate (FIPS 204 ML-DSA-65 / ML-DSA-87)
-const pqCert = await createSelfSignedCertificate({
+// 2. Native post-quantum X.509 v3 Root CA + Leaf chain (FIPS 204 ML-DSA-65 / ML-DSA-87)
+const rootCa = await createSelfSignedCertificate({
   algorithm: 'ML-DSA-65',
-  commonName: 'internal-ca.example.com',
+  subject: { commonName: 'Internal Post-Quantum Root CA', organization: 'My Org' },
   isCA: true,
-  pathLenConstraint: 0,
-  validityDays: 365,
+  pathLenConstraint: 1,
+  validityDays: 3650,
 })
 
-// 3. Generate a PKCS#10 CSR for Let's Encrypt / ACME / internal CA
+const leafCert = await issueCertificate({
+  algorithm: 'ML-DSA-65',
+  subject: { commonName: 'api.internal.example.com' },
+  dnsNames: ['api.internal.example.com'],
+  issuerCertPem: rootCa.certificatePem,
+  issuerPrivateKey: rootCa.keyPair.privateKey,
+  validityDays: 90,
+})
+
+const chain = await verifyCertificateChain(leafCert.certificatePem, [rootCa.certificatePem])
+// chain.valid === true, chain.chainLength === 2
+
+// 3. Generate & verify a PKCS#10 CSR for Let's Encrypt / ACME / internal CA
 const { csrPem, privateKeyPem } = await createCsr({
   algorithm: 'ECDSA-P384',
-  commonName: 'example.com',
-  organization: 'Example Corp',
+  subject: { commonName: 'example.com', organization: 'Example Corp' },
   dnsNames: ['example.com', 'www.example.com'],
 })
+const csrOk = await verifyCsrSignature(csrPem)
 ```
 
 ## Self-Signed Development Certificate (Legacy RSA Interop)
