@@ -73,6 +73,11 @@ export function generateProbablePrime(bits: number, options: PrimeOptions, callb
   }
   options = options || {}
 
+  if (!Number.isInteger(bits) || bits < 2) {
+    callback(new RangeError('bits must be an integer >= 2'))
+    return
+  }
+
   // default to PRIMEINC algorithm
   let algorithm = options.algorithm || 'PRIMEINC'
   if (typeof algorithm === 'string') {
@@ -133,11 +138,27 @@ function primeincFindPrimeWithoutWorkers(bits: number, rng: RNGInterface, option
 }
 
 function _primeinc(num: BigInteger, bits: number, rng: RNGInterface, deltaIdx: number, mrTests: number, maxBlockTime: number, callback: (err: Error | null, num?: BigInteger) => void) {
+  // Handle tiny bit lengths where 30k+1 alignment exceeds the bit width
+  if (bits < 6) {
+    const smallPrimes: Record<number, number[]> = {
+      2: [2, 3],
+      3: [5, 7],
+      4: [11, 13],
+      5: [17, 19, 23, 29, 31],
+    }
+    const candidates = smallPrimes[bits]
+    const b = new Uint8Array(1)
+    rng.nextBytes(b)
+    const chosen = candidates[b[0] % candidates.length]
+    return callback(null, new BigInteger(String(chosen), 10))
+  }
+
   const start = +new Date()
   do {
     // overflow, regenerate random number
     if (num.bitLength() > bits) {
       num = generateRandom(bits, rng)
+      deltaIdx = 0
     }
 
     // do primality test
@@ -246,13 +267,12 @@ function primeincFindPrimeWithWorkers(bits: number, rng: RNGInterface, options: 
  * @return the random number.
  */
 function generateRandom(bits: number, rng: RNGInterface): BigInteger {
-  const num = new BigInteger(bits, rng as unknown as number)
-  // force MSB set
+  let num = new BigInteger(bits, rng as unknown as number)
+  // force MSB set so the generated prime has exact bit length `bits`
   const bits1 = bits - 1
   if (!num.testBit(bits1)) {
-    // Use alternative method since bitwiseTo is private
     const mask = BigInteger.ONE.shiftLeft(bits1)
-    num.add(mask)
+    num = num.add(mask)
   }
   // align number on 30k+1 boundary
   const mod = num.mod(THIRTY)
@@ -262,39 +282,23 @@ function generateRandom(bits: number, rng: RNGInterface): BigInteger {
 }
 
 /**
- * Returns the required number of Miller-Rabin tests to generate a
- * prime with an error probability of (1/2)^80.
- *
- * See Handbook of Applied Cryptography Chapter 4, Table 4.4.
+ * Returns the required number of Miller-Rabin tests to achieve an error
+ * probability <= 2^-128 (aligned with FIPS 186-5 Table B.1).
  *
  * @param bits the bit size.
  *
  * @return the required number of iterations.
  */
 function getMillerRabinTests(bits: number): number {
-  if (bits <= 100)
-    return 27
-  if (bits <= 150)
-    return 18
-  if (bits <= 200)
-    return 15
-  if (bits <= 250)
+  if (bits <= 256)
+    return 40
+  if (bits <= 512)
+    return 20
+  if (bits <= 1024)
     return 12
-  if (bits <= 300)
-    return 9
-  if (bits <= 350)
+  if (bits <= 1536)
     return 8
-  if (bits <= 400)
-    return 7
-  if (bits <= 500)
-    return 6
-  if (bits <= 600)
-    return 5
-  if (bits <= 800)
-    return 4
-  if (bits <= 1250)
-    return 3
-  return 2
+  return 5
 }
 
 export const prime: {
