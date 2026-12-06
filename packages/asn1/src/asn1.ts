@@ -165,7 +165,10 @@ interface DerOptions {
   strict?: boolean
   parseAllBytes?: boolean
   decodeBitStrings?: boolean
+  maxDepth?: number
 }
+
+const DEFAULT_MAX_ASN1_DEPTH = 128
 
 /**
  * ASN.1 classes.
@@ -407,18 +410,19 @@ function _checkBufferLength(bytes: ByteStringBuffer, remaining: number, n: numbe
  *
  * @return the length of the BER-encoded ASN.1 value or undefined.
  */
-function _getValueLength(bytes: any, remaining: number): number | undefined {
-  // TODO: move this function and related DER/BER functions to a der.js
-  // file; better abstract ASN.1 away from der/ber.
+function _getValueLength(bytes: any, remaining: number, strict: boolean): number | undefined {
   // fromDer already checked that this byte exists
   const b2 = bytes.getByte()
   remaining--
   if (b2 === 0x80) {
+    if (strict) {
+      throw new Error('Indefinite length encoding is not permitted in strict DER mode.')
+    }
     return undefined
   }
 
   // see if the length is "short form" or "long form" (bit 8 set)
-  let length
+  let length: number
   const longForm = b2 & 0x80
   if (!longForm) {
     // length is just the first byte
@@ -428,12 +432,29 @@ function _getValueLength(bytes: any, remaining: number): number | undefined {
     // the number of bytes the length is specified in bits 7 through 1
     // and each length byte is in big-endian base-256
     const longFormBytes = b2 & 0x7F
+    if (longFormBytes === 0x7F) {
+      throw new Error('Invalid ASN.1 length: 0xFF is reserved by X.690.')
+    }
+    if (longFormBytes > 4) {
+      throw new Error(`ASN.1 length exceeds 32-bit maximum (${longFormBytes} length octets).`)
+    }
     _checkBufferLength(bytes, remaining, longFormBytes)
-    length = bytes.getInt(longFormBytes << 3)
+
+    length = 0
+    for (let i = 0; i < longFormBytes; ++i) {
+      const octet = bytes.getByte()
+      if (strict && i === 0 && octet === 0x00) {
+        throw new Error('Non-minimal ASN.1 DER length encoding (leading zero octet).')
+      }
+      length = (length * 256) + octet
+    }
+
+    if (strict && length < 128) {
+      throw new Error('Non-minimal ASN.1 DER length encoding (long form used for length < 128).')
+    }
   }
-  // FIXME: this will only happen for 32 bit getInt with high bit set
-  if (length < 0) {
-    throw new Error(`Negative length: ${length}`)
+  if (length < 0 || !Number.isSafeInteger(length)) {
+    throw new Error(`Invalid ASN.1 length: ${length}`)
   }
   return length
 }
@@ -460,11 +481,12 @@ function _getValueLength(bytes: any, remaining: number): number | undefined {
  *
  * @return the parsed asn1 object.
  */
-export function fromDer(bytes: ByteStringBuffer | string, options?: DerOptions | boolean): Asn1Object {
+export function fromDer(bytes: ByteStringBuffer | string | Uint8Array, options?: DerOptions | boolean): Asn1Object {
   const opts: DerOptions = {
     strict: true,
     parseAllBytes: true,
     decodeBitStrings: true,
+    maxDepth: DEFAULT_MAX_ASN1_DEPTH,
   }
 
   if (typeof options === 'boolean') {
@@ -475,7 +497,7 @@ export function fromDer(bytes: ByteStringBuffer | string, options?: DerOptions |
   }
 
   // wrap in buffer if needed
-  const buffer = typeof bytes === 'string' ? createBuffer(bytes) : bytes
+  const buffer = (typeof bytes === 'string' || bytes instanceof Uint8Array) ? createBuffer(bytes) : bytes
 
   const byteCount = buffer.length()
   const value = _fromDer(buffer, buffer.length(), 0, opts)
@@ -499,6 +521,11 @@ export function fromDer(bytes: ByteStringBuffer | string, options?: DerOptions |
  * @return the parsed asn1 object.
  */
 function _fromDer(bytes: ByteStringBuffer, remaining: number, depth: number, options: DerOptions): Asn1Object {
+  const maxDepth = options.maxDepth ?? DEFAULT_MAX_ASN1_DEPTH
+  if (depth > maxDepth) {
+    throw new Error(`Maximum ASN.1 nesting depth (${maxDepth}) exceeded.`)
+  }
+
   // temporary storage for consumption calculations
   let start
 
@@ -518,7 +545,7 @@ function _fromDer(bytes: ByteStringBuffer, remaining: number, depth: number, opt
 
   // get the variable value length and adjust remaining bytes
   start = bytes.length()
-  let length = _getValueLength(bytes, remaining)
+  let length = _getValueLength(bytes, remaining, options.strict !== false)
   remaining -= start - bytes.length()
 
   // ensure there are enough bytes to get the value
@@ -603,6 +630,7 @@ function _fromDer(bytes: ByteStringBuffer, remaining: number, depth: number, opt
           // enforce strict mode to avoid parsing ASN.1 from plain data
           strict: true,
           decodeBitStrings: true,
+          maxDepth,
         }
         const composed = _fromDer(bytes, remaining, depth + 1, subOptions)
         let used = start - bytes.length()
