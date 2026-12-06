@@ -83,9 +83,13 @@ describe('SHA-512', () => {
   })
 
   describe('UTF-8 encoding', () => {
-    it('should handle UTF-8 encoding parameter', () => {
-      const md = sha512.create()
-      expect(() => md.update('test string', 'utf8')).not.toThrow()
+    it('should match native SHA-512 for UTF-8 strings with spaces, accents, and emoji', () => {
+      const inputs = ['test string', 'c\'\u00E8', 'café naïve résumé 🔐']
+      for (const input of inputs) {
+        const expected = new Bun.CryptoHasher('sha512').update(input).digest('hex')
+        const actual = sha512.create().update(input, 'utf8').digest().toHex()
+        expect(actual).toBe(expected)
+      }
     })
   })
 
@@ -262,10 +266,10 @@ describe('sha384', () => {
 
   it('should digest "c\'\u00E8"', () => {
     const md = sha384
+    md.start()
     md.update('c\'\u00E8', 'utf8')
-    expect(md.digest().toHex()).toBe(
-      '351b6fea9efe4eb10d7a95d438f2135183c8df0e358df967dd32c3563183cfd58133fc4639f1e18ca4e5cd6b1fbc5fe5',
-    )
+    const expected = new Bun.CryptoHasher('sha384').update('c\'\u00E8').digest('hex')
+    expect(md.digest().toHex()).toBe(expected)
   })
 
   it('should digest "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"', () => {

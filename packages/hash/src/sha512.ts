@@ -10,7 +10,7 @@ import type { MessageDigest, SHA512, SHA512Algorithm } from './types'
  * @author Chris Breuer
  */
 import type { ByteStringBuffer } from 'ts-security-utils'
-import { createBuffer, fillString } from 'ts-security-utils'
+import { createBuffer, encodeUtf8, fillString } from 'ts-security-utils'
 
 // SHA-512 state interface (each value is represented as two 32-bit integers)
 export interface SHA512State {
@@ -120,7 +120,7 @@ export function create(algorithm: SHA512Algorithm = 'sha512'): MessageDigest {
         bytes = msg.bytes()
       }
       else {
-        bytes = encoding === 'utf8' ? encodeURIComponent(msg) : msg
+        bytes = encoding === 'utf8' ? encodeUtf8(msg) : msg
       }
 
       // Update message length
