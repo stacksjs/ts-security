@@ -1,7 +1,7 @@
 import type { Asn1Validator, ValidatorMap } from './types'
 import { Class, Type } from './asn1'
 
-export const ans1PrivateKeyValidator: Asn1Validator = {
+export const asn1PrivateKeyValidator: Asn1Validator = {
   // PrivateKeyInfo
   name: 'PrivateKeyInfo',
   tagClass: Class.UNIVERSAL,
@@ -40,7 +40,7 @@ export const ans1PrivateKeyValidator: Asn1Validator = {
   }],
 }
 
-export const ans1PublicKeyValidator: Asn1Validator = {
+export const asn1PublicKeyValidator: Asn1Validator = {
   name: 'SubjectPublicKeyInfo',
   tagClass: Class.UNIVERSAL,
   type: Type.SEQUENCE,
@@ -60,7 +60,7 @@ export const ans1PublicKeyValidator: Asn1Validator = {
       value: [],
     }],
   },
-  // capture group for ed25519PublicKey
+  // capture group for public key bit string
   {
     name: 'SubjectPublicKeyInfo.subjectPublicKey',
     tagClass: Class.UNIVERSAL,
@@ -72,7 +72,15 @@ export const ans1PublicKeyValidator: Asn1Validator = {
   }],
 }
 
+/** @deprecated Use `asn1PrivateKeyValidator` instead. */
+export const ans1PrivateKeyValidator: Asn1Validator = asn1PrivateKeyValidator
+
+/** @deprecated Use `asn1PublicKeyValidator` instead. */
+export const ans1PublicKeyValidator: Asn1Validator = asn1PublicKeyValidator
+
 export const asn1Validator: ValidatorMap = {
+  asn1PrivateKeyValidator,
+  asn1PublicKeyValidator,
   ans1PrivateKeyValidator,
   ans1PublicKeyValidator,
 }
