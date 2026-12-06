@@ -34,6 +34,7 @@ const config: BunPressConfig = {
     {
       text: 'Guide',
       items: [
+        { text: 'Post-Quantum Migration', link: '/guide/post-quantum-migration' },
         { text: 'Certificate Management', link: '/guide/certificates' },
         { text: 'HTTPS Setup', link: '/guide/https' },
         { text: 'X.509 Operations', link: '/guide/x509' },
