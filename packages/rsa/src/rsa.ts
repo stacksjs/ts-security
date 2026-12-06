@@ -2,13 +2,30 @@ import type { Asn1Object, Asn1Validator } from 'ts-asn1'
 import { asn1 } from 'ts-asn1'
 import { oids } from 'ts-oids'
 import { encode_rsa_oaep, pkcs1 } from 'ts-pkcs'
-import { pki, privateKeyFromPem, privateKeyInfoToPem, privateKeyToPem } from 'ts-pki'
-import { bytesToHex, createBuffer, decode64, getBytes, hexToBytes, isServer, random } from 'ts-security-utils'
+import { privateKeyFromPem, privateKeyInfoToPem, privateKeyToPem } from 'ts-pki'
+import { bytesToHex, createBuffer, decode64, getBytes, hexToBytes, isServer, random, timingSafeEqual } from 'ts-security-utils'
 import { BigInteger } from 'ts-jsbn'
 import { prime } from 'ts-prime-gen'
 
 /**
- * Javascript implementation of basic RSA algorithms.
+ * TypeScript implementation of RSA algorithms.
+ *
+ * @deprecated QUANTUM SECURITY NOTICE:
+ * RSA (all key sizes, including RSA-2048 and RSA-4096) is vulnerable to Shor's
+ * algorithm on a cryptographically relevant quantum computer and is exposed to
+ * Harvest-Now, Decrypt-Later (HNDL) attacks today. NIST IR 8547 deprecates
+ * RSA-2048 after 2030 and disallows it after 2035; NSA CNSA 2.0 deprecates RSA
+ * entirely in favor of post-quantum algorithms.
+ *
+ * Recommended migrations in `ts-security`:
+ * - Key exchange / public-key encryption: use `hybridEncrypt` / `hybridDecrypt`
+ *   (`X25519MLKEM768` + `AES-256-GCM`) or `generateMlKemKeyPair` (`ML-KEM-768` / `ML-KEM-1024`).
+ * - Digital signatures: use `generateMlDsaKeyPair` (`ML-DSA-65` / `ML-DSA-87`),
+ *   or `generateHybridSignKeyPair` (`ECDSA-P384 + ML-DSA-65`).
+ * - Web TLS certificates (interim): migrate from RSA-2048 to `ECDSA P-384` + `SHA-384`
+ *   paired with `X25519MLKEM768` TLS 1.3 traffic encryption.
+ *
+ * Retain RSA only for legacy interoperability.
  *
  * @author Dave Longley
  * @author Chris Breuer
@@ -135,6 +152,10 @@ interface GenerateKeyPairOptions {
   workLoad: number
   workerScript?: string
   prng?: any
+  /**
+   * Explicitly allow legacy RSA key sizes below 2048 bits (insecure; test use only).
+   */
+  allowWeakKeySize?: boolean
 }
 
 const _crypto = isServer ? require('node:crypto') : null
@@ -531,10 +552,11 @@ function _modPow(x: any, key: any, pub: boolean) {
   */
 
   // cryptographic blinding
+  const blindBytes = Math.ceil(key.n.bitLength() / 8)
   let r
   do {
     r = new BigInteger(
-      bytesToHex(getBytes(key.n.bitLength() / 8) || '0'),
+      bytesToHex(getBytes(blindBytes) || '0'),
       16,
     )
   } while (r.compareTo(key.n) >= 0 || !r.gcd(key.n).equals(BigInteger.ONE))
@@ -948,32 +970,15 @@ export const stepKeyPairGenerationState: (state: any, n: number) => boolean = fu
 }
 
 /**
- * Generates an RSA public-private key pair in a single call.
+ * Generates an RSA public-private key pair.
  *
- * To generate a key-pair in steps (to allow for progress updates and to
- * prevent blocking or warnings in slow browsers) then use the key-pair
- * generation state functions.
- *
- * To generate a key-pair asynchronously (either through web-workers, if
- * available, or by breaking up the work on the main thread), pass a
- * callback function.
- *
- * @param bits the size for the private key in bits, defaults to 2048.
- * @param e the public exponent to use, defaults to 65537.
- * @param options the options for key-pair generation, if given then 'bits' and 'e' must *not* be given:
- * @param options.bits the size for the private key in bits, (default: 2048).
- * @param options.e the public exponent to use, (default: 65537 (0x10001)).
- * @param options.workerScript the worker script URL.
- * @param options.workers the number of web workers (if supported) to use, (default: 2).
- * @param options.workLoad the size of the work load, ie: number of possible prime numbers for each web worker to check per work assignment, (default: 100).
- * @param options.prng a custom crypto-secure pseudo-random number generator to use, that must define "getBytesSync". Disables use of native APIs.
- * @param options.algorithm the algorithm to use (default: 'PRIMEINC').
- * @param callback(err, keypair) called once the operation completes.
- *
- * @return an object with privateKey and publicKey properties.
+ * @deprecated RSA is vulnerable to Shor's algorithm (Harvest-Now, Decrypt-Later).
+ * For new systems, migrate to `generateHybridKemKeyPair('ML-KEM-768')`,
+ * `generateMlDsaKeyPair('ML-DSA-65')`, or `generateP384KeyPair()` for interim TLS.
+ * When RSA is required for legacy interop, use at least 3072 bits (default).
  */
 export function generateKeyPair(
-  bits: number,
+  bits: number = 3072,
   e?: number,
   options?: Partial<GenerateKeyPairOptions>,
   callback?: (err: Error | null, keypair?: { privateKey: RSAKeyWithOps, publicKey: RSAKeyWithOps }) => void,
@@ -982,12 +987,27 @@ export function generateKeyPair(
   if (arguments.length === 1) {
     if (typeof bits === 'object') {
       options = bits as Partial<GenerateKeyPairOptions>
-      bits = (options as any).algorithm?.options?.workers || 2048
+      bits = (options as any).bits || 3072
     }
   }
 
+  bits = bits || 3072
+  const publicExponent = e || 0x10001
+
+  if (bits < 2048 && !options?.allowWeakKeySize) {
+    const err = new Error(
+      `RSA key size ${bits} bits is insecure (minimum 2048 bits; 3072+ bits recommended for legacy interop). `
+      + 'Migrate to ML-KEM / X25519MLKEM768 / ML-DSA / ECDSA P-384, or pass { allowWeakKeySize: true } for legacy tests.',
+    )
+    if (callback) {
+      callback(err)
+      return
+    }
+    throw err
+  }
+
   // Generate key pair using native crypto if available and permitted
-  if (!options?.prng && bits >= 256 && bits <= 16384 && (e === 0x10001 || e === 3)) {
+  if (!options?.prng && bits >= 256 && bits <= 16384 && (publicExponent === 0x10001 || publicExponent === 3)) {
     if (callback) {
       // Try native async
       if (typeof crypto !== 'undefined' && crypto.subtle
@@ -996,14 +1016,14 @@ export function generateKeyPair(
         crypto.subtle.generateKey({
           name: 'RSASSA-PKCS1-v1_5',
           modulusLength: bits,
-          publicExponent: intToUint8Array(e || 0x10001),
+          publicExponent: intToUint8Array(publicExponent),
           hash: { name: 'SHA-256' },
         } as RsaHashedKeyGenParams, true, ['sign', 'verify']).then((keypair) => {
           return crypto.subtle.exportKey('pkcs8', keypair.privateKey)
         }).then((pkcs8) => {
           if (pkcs8) {
             const privateKey = addRSAKeyOps(privateKeyFromAsn1(
-              asn1.fromDer(createBuffer(Buffer.from(pkcs8).toString())),
+              asn1.fromDer(createBuffer(new Uint8Array(pkcs8))),
             ))
             const publicKey = addRSAKeyOps(setRsaPublicKey(privateKey.n, privateKey.e))
             callback(null, { privateKey, publicKey })
@@ -1017,8 +1037,8 @@ export function generateKeyPair(
   }
 
   // Use pure JavaScript implementation
-  const state = createKeyPairGenerationState(bits, e || 0x10001, options || {
-    algorithm: 'RSASSA-PKCS1-v1_5',
+  const state = createKeyPairGenerationState(bits, publicExponent, options || {
+    algorithm: 'PRIMEINC',
     workers: 2,
     workLoad: 100,
   })
@@ -1028,7 +1048,7 @@ export function generateKeyPair(
   }
 
   _generateKeyPair(state, options || {
-    algorithm: 'RSASSA-PKCS1-v1_5',
+    algorithm: 'PRIMEINC',
     workers: 2,
     workLoad: 100,
   }, callback || (() => { }))
@@ -1235,15 +1255,15 @@ else {
             }
           }
 
-          // compare the given digest to the decrypted one
-          return digest === capture.digest
+          // compare the given digest to the decrypted one in constant time
+          return timingSafeEqual(digest, capture.digest ?? '')
         }
       }
       else if (scheme === 'NONE' || scheme === 'NULL' || scheme === null) {
         verifyFn = function(digest: string | Uint8Array, d: string) {
           // remove padding
           d = _decodePkcs1_v1_5(d, key, true)
-          return digest === d
+          return timingSafeEqual(digest, d)
         }
       }
       else if (typeof scheme === 'object' && scheme !== null && 'verify' in scheme) {
@@ -1258,68 +1278,6 @@ else {
 
       return verifyFn(digest, d, key.n.bitLength())
     },
-  }
-
-  /**
-   * Encrypts the given data with this public key. Newer applications
-   * should use the 'RSA-OAEP' decryption scheme, 'RSAES-PKCS1-V1_5' is for
-   * legacy applications.
-   *
-   * @param data the byte string to encrypt.
-   * @param scheme the encryption scheme to use:
-   *          'RSAES-PKCS1-V1_5' (default),
-   *          'RSA-OAEP',
-   *          'RAW', 'NONE', or null to perform raw RSA encryption,
-   *          an object with an 'encode' property set to a function
-   *          with the signature 'function(data, key)' that returns
-   *          a binary-encoded string representing the encoded data.
-   * @param schemeOptions any scheme-specific options.
-   *
-   * @return the encrypted byte string.
-   */
-  function encrypt(data: string, scheme: any, schemeOptions: any) {
-    let encodeFn;
-
-    if (typeof scheme === 'string') {
-      scheme = scheme.toUpperCase()
-    }
-    else if (scheme === undefined) {
-      scheme = 'RSAES-PKCS1-V1_5'
-    }
-
-    if (typeof scheme === 'string') {
-      if (scheme === 'RSAES-PKCS1-V1_5') {
-        encodeFn = function(m: string, key: any, _pub: any) {
-          return _encodePkcs1_v1_5(m, key, 0x02).getBytes()
-        }
-      }
-      else if (scheme === 'RSA-OAEP' || scheme === 'RSAES-OAEP') {
-        encodeFn = function(m: string, key: any) {
-          return encode_rsa_oaep(key, m, schemeOptions)
-        }
-      }
-      else if (['RAW', 'NONE', 'NULL', null].includes(scheme)) {
-        encodeFn = function(e: string) { return e }
-      }
-      else {
-        throw new TypeError(`Unsupported encryption scheme: "${scheme}".`)
-      }
-    }
-else if (typeof scheme === 'object' && scheme !== null && 'encode' in scheme) {
-      encodeFn = scheme.encode
-    }
-else {
-      throw new TypeError(`Unsupported encryption scheme: "${scheme}".`)
-    }
-
-    // do scheme-based encoding then rsa encryption
-    const e = encodeFn(data, key, true)
-
-    // Call the global encrypt function with the correct parameters:
-    // m: the message to encrypt (e)
-    // key: the RSA key to use (key)
-    // bt: true for public key operation (no padding)
-    return encrypt(e, key, true)
   }
 
   return key
@@ -1843,8 +1801,8 @@ function _decodePkcs1_v1_5(em: string, key: {
     throw new Error('Encryption block is invalid.')
   }
 
-  if (!ml)
-    ml = eb.length() - k
+  if (ml === undefined)
+    ml = 0
 
   let padNum = 0
   if (bt === 0x00) {
@@ -1881,9 +1839,10 @@ function _decodePkcs1_v1_5(em: string, key: {
     }
   }
 
-  // zero must be 0x00 and padNum must be (k - 3 - message length)
+  // RFC 8017: PS must be at least 8 octets, followed by 0x00 separator,
+  // and padNum must match (k - 3 - message length).
   const zero = eb.getByte()
-  if (zero !== 0x00 || padNum !== (k - 3 - eb.length()))
+  if (zero !== 0x00 || padNum < 8 || padNum !== (k - 3 - eb.length()))
     throw new Error('Encryption block is invalid.')
 
   return eb.getBytes()
@@ -1971,7 +1930,7 @@ function _generateKeyPair(state: {
     state.q = num
 
     // ensure p is larger than q (swap them if not)
-    if (state.p?.compareTo(state.q || BigInteger.ZERO) || 0 < 0) {
+    if ((state.p?.compareTo(state.q || BigInteger.ZERO) ?? 0) < 0) {
       const tmp = state.p
       state.p = state.q
       state.q = tmp
@@ -2017,8 +1976,7 @@ function _generateKeyPair(state: {
     const d = state.e.modInverse(state.phi)
     // @ts-expect-error - keys is dynamically added to state
     state.keys = {
-      // @ts-expect-error - rsa is dynamically available on pki
-      privateKey: pki.rsa.setPrivateKey(
+      privateKey: setPrivateKey(
         state.n,
         state.e,
         d,
@@ -2121,14 +2079,13 @@ export function detectNodeCrypto(fn: string): boolean {
  * @return true if detected, false if not.
  */
 export function detectSubtleCrypto(fn: string): boolean {
-  // @ts-expect-error - util is a global reference
-  return (typeof util.globalScope !== 'undefined'
-    // @ts-expect-error - util is a global reference
-    && typeof util.globalScope.crypto === 'object'
-    // @ts-expect-error unsure how to type this better
-    && typeof util.globalScope.crypto.subtle === 'object'
-    // @ts-expect-error unsure how to type this better
-    && typeof util.globalScope.crypto.subtle[fn] === 'function')
+  const scope = typeof globalThis !== 'undefined' ? globalThis as any : undefined
+  return (typeof scope !== 'undefined'
+    && typeof scope.crypto === 'object'
+    && scope.crypto !== null
+    && typeof scope.crypto.subtle === 'object'
+    && scope.crypto.subtle !== null
+    && typeof scope.crypto.subtle[fn] === 'function')
 }
 
 /**
@@ -2141,14 +2098,13 @@ export function detectSubtleCrypto(fn: string): boolean {
  * @return true if detected, false if not.
  */
 export function detectSubtleMsCrypto(fn: string): boolean {
-  // @ts-expect-error - util is a global reference
-  return (typeof util.globalScope !== 'undefined'
-    // @ts-expect-error unsure how to type this better
-    && typeof util.globalScope.msCrypto === 'object'
-    // @ts-expect-error unsure how to type this better
-    && typeof util.globalScope.msCrypto.subtle === 'object'
-    // @ts-expect-error unsure how to type this better
-    && typeof util.globalScope.msCrypto.subtle[fn] === 'function')
+  const scope = typeof globalThis !== 'undefined' ? globalThis as any : undefined
+  return (typeof scope !== 'undefined'
+    && typeof scope.msCrypto === 'object'
+    && scope.msCrypto !== null
+    && typeof scope.msCrypto.subtle === 'object'
+    && scope.msCrypto.subtle !== null
+    && typeof scope.msCrypto.subtle[fn] === 'function')
 }
 
 export function intToUint8Array(x: number): Uint8Array {
@@ -2297,25 +2253,31 @@ else {
   }
 
   keyWithOps.sign = function (md: string | Uint8Array, scheme?: string) {
-    let signScheme
-    if (scheme === 'RSASSA-PKCS1-V1_5' || scheme === undefined) {
+    let signScheme: SignScheme
+    let bt: number | boolean = false
+    const normalizedScheme = typeof scheme === 'string' ? scheme.toUpperCase() : scheme
+
+    if (normalizedScheme === 'RSASSA-PKCS1-V1_5' || normalizedScheme === undefined) {
       signScheme = { encode: emsaPkcs1v15encode }
+      bt = 0x01
     }
-    else if (scheme === 'RSASSA-PSS') {
+    else if (normalizedScheme === 'RSASSA-PSS') {
       // @ts-expect-error - emsaPssEncode is defined elsewhere
       signScheme = { encode: emsaPssEncode }
+      bt = false
     }
-    else if (scheme === 'NONE' || scheme === 'NULL' || scheme === null) {
+    else if (normalizedScheme === 'NONE' || normalizedScheme === 'NULL' || normalizedScheme === null) {
       signScheme = { encode() { return md } }
+      bt = 0x01
     }
     else {
       throw new TypeError(`Unsupported signature scheme: "${scheme}".`)
     }
 
-    // do scheme-based signing then rsa encryption
+    // do scheme-based signing then RSA private-key operation
     const d = signScheme.encode(md, key.n.bitLength())
 
-    return encrypt(d, key, true)
+    return encrypt(d as string, key, bt)
   }
 
   keyWithOps.verify = function (digest: string | Uint8Array, signature: string | Uint8Array, scheme: string | VerifyScheme | undefined, options: any) {
@@ -2388,8 +2350,8 @@ else if (scheme === undefined) {
               }
             }
 
-            // compare the given digest to the decrypted one
-            return digest === capture.digest;
+            // compare the given digest to the decrypted one in constant time
+            return timingSafeEqual(digest, capture.digest ?? '');
           }
         };
       }
@@ -2399,7 +2361,7 @@ else if (scheme === 'NONE' || scheme === 'NULL' || scheme === null) {
           verify(digest: string | Uint8Array, d: string) {
             // remove padding
             d = _decodePkcs1_v1_5(d, key, true);
-            return digest === d;
+            return timingSafeEqual(digest, d);
           }
         };
       }
