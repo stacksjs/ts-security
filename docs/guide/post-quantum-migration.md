@@ -15,19 +15,19 @@ Even before large-scale fault-tolerant quantum computers exist, encrypted traffi
 | --- | --- |
 | **NIST FIPS 203 / 204 / 205 (2024)** | Standardized **ML-KEM** (key encapsulation), **ML-DSA** (lattice signatures), and **SLH-DSA** (stateless hash-based signatures). |
 | **NIST IR 8547 (Transition Plan)** | Deprecates 112-bit classical algorithms (including **RSA-2048**) after **2030** and disallows them after **2035**. |
-| **NSA CNSA 2.0** | Mandates **ML-KEM-1024**, **ML-DSA-87**, **AES-256**, and **SHA-384 / SHA-512** (with **ECDSA P-384** as interim guidance for classical PKI). |
-| **Open Web / Browsers & CDNs (2026–2027)** | Hybrid **`X25519MLKEM768`** TLS 1.3 key exchange + **ECDSA P-384 (`secp384r1`)** certificates is the strongest deployable open-web setup today (**96/100** on `ismywebsitepostquantum.com`). Native post-quantum certificates (such as **Merkle Tree Certificates** and **ML-DSA X.509**) are targeted by browsers and CAs for **2027** (the final 4 points). |
+| **NSA CNSA 2.0** | Mandates **ML-KEM-1024**, **ML-DSA-87**, **AES-256**, and **SHA-384/SHA-512** (with **ECDSA P-384** as interim guidance for classical PKI). |
+| **Open Web / Browsers & CDNs (2026–2027)** | Hybrid `X25519MLKEM768` TLS 1.3 key exchange + **ECDSA P-384** (`secp384r1`) certificates is the strongest deployable open-web setup today (**96/100** on `ismywebsitepostquantum.com`). Native post-quantum certificates (such as **Merkle Tree Certificates** and **ML-DSA X.509**) are targeted by browsers and CAs for **2027** (the final 4 points). |
 
 ## Algorithm Migration Matrix
 
 | Use Case | Legacy / Avoid | Interim / Hybrid (Deploy Today) | Target Pure PQC |
 | --- | --- | --- | --- |
-| **TLS 1.3 Traffic Encryption (KEX)** | RSA KEX, `X25519`, `P-256` | **`X25519MLKEM768`** (IETF TLS 1.3) | `ML-KEM-768` / `ML-KEM-1024` |
-| **Public Web TLS Certificates** | `RSA-2048`, `P-256` | **`ECDSA P-384` + `SHA-384`** (NSA interim) | Merkle Tree Certificates / `ML-DSA` (2027+) |
-| **Public-Key Data Encryption** | `RSA-OAEP`, `RSAES-PKCS1-v1_5` | **`hybridEncrypt` (`X25519MLKEM768` + `AES-256-GCM`)** | `ML-KEM-768` / `ML-KEM-1024` + `AES-256-GCM` |
-| **App / API / Artifact Signing** | `RSA-2048`, `RSASSA-PKCS1-v1_5` | **`hybridSign` (`ECDSA-P384 + ML-DSA-65`)** | **`ML-DSA-65`** / **`ML-DSA-87`** (CNSA 2.0) |
-| **Symmetric Encryption** | `AES-128-*`, `AES-CBC`, `3DES` | **`AES-256-GCM`** (~128-bit PQ security vs Grover) | **`AES-256-GCM`** |
-| **Hashing & KDF** | `MD5`, `SHA-1`, `PBKDF2-100k` | **`SHA-384` / `SHA-512` / `SHA3-384`**, **`HKDF-SHA-384`**, **`Argon2id`** | **`SHA-384` / `SHA-512` / `SHA3-384`** |
+| **TLS 1.3 Traffic Encryption (KEX)** | RSA KEX, `X25519`, `P-256` | `X25519MLKEM768` (IETF TLS 1.3) | `ML-KEM-768` / `ML-KEM-1024` |
+| **Public Web TLS Certificates** | `RSA-2048`, `P-256` | `ECDSA P-384` + `SHA-384` (NSA interim) | Merkle Tree Certificates / `ML-DSA` (2027+) |
+| **Public-Key Data Encryption** | `RSA-OAEP`, `RSAES-PKCS1-v1_5` | `hybridEncrypt` (`X25519MLKEM768` + `AES-256-GCM`) | `ML-KEM-768` / `ML-KEM-1024` + `AES-256-GCM` |
+| **App / API / Artifact Signing** | `RSA-2048`, `RSASSA-PKCS1-v1_5` | `hybridSign` (`ECDSA-P384 + ML-DSA-65`) | `ML-DSA-65` / `ML-DSA-87` (CNSA 2.0) |
+| **Symmetric Encryption** | `AES-128-*`, `AES-CBC`, `3DES` | `AES-256-GCM` (~128-bit PQ security vs Grover) | `AES-256-GCM` |
+| **Hashing & KDF** | `MD5`, `SHA-1`, `PBKDF2-100k` | `SHA-384`, `SHA-512`, `SHA3-384`, `HKDF-SHA-384`, `Argon2id` | `SHA-384`, `SHA-512`, `SHA3-384` |
 
 ## Migrating Application Code in `ts-security`
 
@@ -195,5 +195,5 @@ openssl req -new -sha384 -key server-p384.key -out server-p384.csr
 1. **Inventory cryptography:** Locate every RSA key, classical ECDH exchange, AES-128 cipher, SHA-1/MD5 digest, and long-lived encrypted archive.
 2. **Stop Harvest-Now, Decrypt-Later first:** Enable `X25519MLKEM768` on all TLS 1.3 endpoints and migrate data-at-rest envelopes from RSA to `hybridEncrypt` (`X25519MLKEM768` + `AES-256-GCM`).
 3. **Upgrade symmetric & hash primitives:** Move to `AES-256-GCM`, `SHA-384`/`SHA-512`/`SHA3-384`, `HKDF-SHA-384`, and `Argon2id`.
-4. **Upgrade certificates & signatures:** Roll public TLS certificates to **ECDSA P-384 (SHA-384)**; adopt **`ML-DSA-65`/`ML-DSA-87`** (or **`hybridSign`**) for internal PKI, tokens, and release artifacts.
+4. **Upgrade certificates & signatures:** Roll public TLS certificates to `ECDSA P-384` (`SHA-384`); adopt `ML-DSA-65` / `ML-DSA-87` (or `hybridSign`) for internal PKI, tokens, and release artifacts.
 5. **Enforce crypto-agility:** Version all encrypted envelopes, keep automated ACME rotation active, and run `assessQuantumReadiness()` in CI so regressions to RSA or AES-128 are caught automatically.

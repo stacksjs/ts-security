@@ -6,6 +6,12 @@
 
 Only the latest major version receives security fixes.
 
+## Cryptographic Deprecations & Post-Quantum Guidance
+
+- **RSA (all key sizes)** is vulnerable to Shor's algorithm and Harvest-Now, Decrypt-Later (HNDL) attacks and is maintained for legacy interoperability only. Migrate to `X25519MLKEM768` / `ML-KEM-768` / `ML-KEM-1024` for key exchange and encryption, `ML-DSA-65` / `ML-DSA-87` for digital signatures, and `ECDSA P-384` (`secp384r1`) + `SHA-384` for interim web TLS certificates.
+- **MD5, SHA-1, DES/3DES, RC2, and unauthenticated AES-ECB/AES-CBC** are deprecated for security-sensitive applications. Prefer `AES-256-GCM`, `SHA-384`/`SHA-512`/`SHA3-384`, `HKDF-SHA-384`, and `Argon2id`.
+- See the full [Post-Quantum Cryptography Migration Guide](../docs/guide/post-quantum-migration.md) for migration timelines, infrastructure setup, and code examples.
+
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability within this package, please send an email to Chris Breuer at chris@stacksjs.org. All security vulnerabilities will be promptly addressed.

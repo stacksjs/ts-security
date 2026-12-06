@@ -12,12 +12,19 @@
 
 ## Features
 
+- ⚛️ **Post-Quantum Cryptography (NIST FIPS 203 & 204)**
+  - `ML-KEM-768` and `ML-KEM-1024` key encapsulation _(FIPS 203)_
+  - Hybrid `X25519MLKEM768` / `X25519MLKEM1024` key exchange and authenticated encryption (`hybridEncrypt` / `hybridDecrypt`)
+  - `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87` digital signatures _(FIPS 204)_
+  - NSA interim guidance `ECDSA P-384` + `SHA-384` and hybrid dual signatures (`ECDSA-P384 + ML-DSA`)
+  - SPKI/PKCS#8 PEM key serialization and `assessQuantumReadiness()` auditing
+  - Full NIST PQC OID registry (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `secp384r1`, `X25519`, `AES-GCM`, `SHA-3`)
+
 - 🔒 **Cryptographic Primitives**
-  - AES encryption _(128/192/256-bit)_ with multiple modes _(ECB, CBC, CFB, OFB, CTR, GCM)_
-  - SHA-2 family hash functions _(SHA-256, SHA-384, SHA-512)_
-  - HMAC message authentication
-  - RSA encryption and signing
-  - Ed25519 digital signatures
+  - Authenticated AES-256-GCM encryption with AAD, HKDF-SHA-384, and OWASP PBKDF2 defaults (600,000 iterations)
+  - SHA-2 _(SHA-256, SHA-384, SHA-512)_, SHA-3 _(SHA3-256/384/512)_, BLAKE2b, and constant-time HMAC verification
+  - Argon2id default password hashing (with bcrypt support)
+  - Legacy RSA encryption/signing _(deprecated for new systems; see Post-Quantum Migration Guide)_ and Ed25519 digital signatures
 
 - 🛡️ **Secure Random Number Generation**
   - Fortuna CSPRNG implementation
@@ -64,54 +71,57 @@ pnpm install ts-security
 
 ## Get Started
 
-After installing the package, you can import and use the various cryptographic functions:
+After installing the package, you can import and use post-quantum and classical cryptographic functions:
 
 ```ts
 import {
-  aes,
-  ed25519,
-  hmac,
-  pki,
-  random,
-  rsa,
-  sha256,
-  sha512,
-  tls
+  assessQuantumReadiness,
+  encrypt,
+  decrypt,
+  generateHybridKemKeyPair,
+  generateMlDsaKeyPair,
+  generateP384KeyPair,
+  hybridDecrypt,
+  hybridEncrypt,
+  mlDsaSign,
+  mlDsaVerify,
+  p384Sign,
+  p384Verify,
+  sha384,
 } from 'ts-security'
 
-// AES Encryption
-const cipher = aes.createCipher('AES-GCM', key)
-cipher.start({ iv })
-cipher.update(data)
-const encrypted = cipher.finish()
+// Post-Quantum Hybrid Public-Key Encryption (replaces RSA)
+const kemKeys = await generateHybridKemKeyPair('ML-KEM-768')
+const envelope = await hybridEncrypt('Confidential message', kemKeys.publicKey)
+const plain = new TextDecoder().decode(await hybridDecrypt(envelope, kemKeys.privateKey))
 
-// SHA-256 Hashing
-const md = sha256.create()
-md.update('Hello, World!')
-const hash = md.digest().toHex()
+// Post-Quantum Digital Signatures (FIPS 204 ML-DSA)
+const sigKeys = await generateMlDsaKeyPair('ML-DSA-65')
+const signature = await mlDsaSign('Release artifact', sigKeys.privateKey)
+const valid = await mlDsaVerify('Release artifact', signature, sigKeys.publicKey)
 
-// Secure Random Numbers
-const bytes = random.getBytesSync(32)
+// Interim NSA Guidance Signatures (ECDSA P-384 + SHA-384)
+const p384Keys = await generateP384KeyPair()
+const p384Sig = await p384Sign('TLS / interim payload', p384Keys.privateKey)
+const p384Ok = await p384Verify('TLS / interim payload', p384Sig, p384Keys.publicKey)
 
-// RSA Key Generation
-const keypair = rsa.generateKeyPair({ bits: 2048 })
+// Authenticated AES-256-GCM (passphrase-based, 600k PBKDF2 iterations)
+const { encrypted } = await encrypt('Hello, World!', 'strong-passphrase')
+const decrypted = await decrypt(encrypted, 'strong-passphrase')
 
-// Digital Signatures
-const signature = ed25519.sign(message, privateKey)
-const isValid = ed25519.verify(signature, message, publicKey)
+// SHA-384 Hashing (CNSA 2.0)
+const digest = sha384('Hello, World!')
 
-// Certificate Operations
-const cert = pki.createCertificate()
-cert.publicKey = keypair.publicKey
-cert.sign(keypair.privateKey)
-
-// TLS Connections
-const connection = tls.connect({
-  server: host,
-  port: 443,
-  caStore: [/_ trusted certificates _/]
+// Audit your stack's post-quantum readiness (0-100)
+const report = assessQuantumReadiness({
+  tlsKeyExchange: 'X25519MLKEM768',
+  certificateKeyType: 'P-384',
+  symmetricCipher: 'AES-256-GCM',
+  hashAlgorithm: 'SHA-384',
 })
 ```
+
+> **Migrating off RSA?** RSA-2048/4096 is vulnerable to Shor's algorithm and Harvest-Now, Decrypt-Later attacks. Read our [Post-Quantum Cryptography Migration Guide](./docs/guide/post-quantum-migration.md) for step-by-step code, certificate (ECDSA P-384), and TLS (`X25519MLKEM768`) migration instructions.
 
 For more detailed examples and API documentation, please visit our [documentation](https://ts-security.stacksjs.org).
 
