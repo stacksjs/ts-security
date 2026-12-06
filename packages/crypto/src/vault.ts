@@ -211,7 +211,12 @@ export function generatePassphrase(
   if (!Number.isInteger(length) || length < 8) {
     throw new RangeError('Passphrase length must be an integer >= 8')
   }
-  const charset = options?.charset ?? PASSPHRASE_CHARSET
+  const sep = options?.separator ?? '-'
+  const rawCharset = options?.charset ?? PASSPHRASE_CHARSET
+  // When grouping with default charset, exclude separator chars so groups stay unambiguous
+  const charset = (!options?.charset && options?.groupSize && options.groupSize > 0)
+    ? Array.from(rawCharset).filter(ch => !sep.includes(ch)).join('')
+    : rawCharset
   if (charset.length < 16) {
     throw new RangeError('Charset must contain at least 16 distinct characters')
   }
@@ -222,7 +227,6 @@ export function generatePassphrase(
   }
 
   if (options?.groupSize && options.groupSize > 0) {
-    const sep = options.separator ?? '-'
     const groups: string[] = []
     for (let i = 0; i < chars.length; i += options.groupSize) {
       groups.push(chars.slice(i, i + options.groupSize).join(''))
