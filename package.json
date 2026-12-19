@@ -69,9 +69,9 @@
     "preview:docs": "bun --bun vitepress preview docs"
   },
   "devDependencies": {
-    "@stacksjs/bunpress": "^0.2.11",
-    "better-dx": "^0.2.15",
-    "typescript": "^7.0.2"
+    "@stacksjs/bunpress": "^0.2.43",
+    "better-dx": "^0.2.47",
+    "typescript": "^7.1.2"
   },
   "git-hooks": {
     "pre-commit": {
